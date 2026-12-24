@@ -268,11 +268,17 @@ class MINTRAAgent:
         for finding in findings:
             finding_name = finding.get("finding")
             count = finding.get("count")
+            if not isinstance(finding_name, str) or not finding_name.strip():
+                raise ValueError("each finding requires a non-empty finding name")
             if finding_name not in task_specs:
-                continue
+                task_type, priority, description = (
+                    "REVIEW_UNCLASSIFIED_FINDING", "HIGH",
+                    "Review this unclassified finding manually before deciding what action, if any, is appropriate.",
+                )
+            else:
+                task_type, priority, description = task_specs[finding_name]
             if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
                 raise ValueError(f"finding {finding_name} must have a positive integer count")
-            task_type, priority, description = task_specs[finding_name]
             evidence_status = finding.get("evidence_status")
             if not isinstance(evidence_status, str) or evidence_status not in EVIDENCE_STATUSES:
                 raise ValueError(f"finding {finding_name} has an unsupported evidence status")
