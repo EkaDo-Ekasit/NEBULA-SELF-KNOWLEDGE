@@ -1,7 +1,7 @@
 # NEBULA Self-Knowledge Engine
 
 ## Mission
-Build an evidence-first, read-only inventory, static dependency map, and static declaration catalog from explicitly supplied local repository content.
+Build an evidence-first, read-only inventory, static dependency map, static declaration catalog, and allowlist-only repository relationship inventory.
 
 ## Identity
 - Project: NEBULA Self-Knowledge
@@ -18,12 +18,33 @@ Build an evidence-first, read-only inventory, static dependency map, and static 
 4. Extract Python imports and syntactic function/class declarations using AST without importing or executing target code.
 5. Build a conservative static dependency map by matching import names to Python paths already present in the registry.
 6. Build a static declaration catalog from scanner-observed declarations; every entry remains unvalidated and is not treated as an executable capability.
-7. Append one dependency-map or declaration-catalog snapshot per unique exact registry SHA-256.
+7. Build repository inventory only from a local, explicit repository allowlist.
+8. Preserve only relationship edges explicitly declared in that manifest, with evidence IDs and controlled status labels.
+9. Append one dependency-map, declaration-catalog, or repository-inventory snapshot per unique exact source-file SHA-256.
+
+## Repository intelligence contract
+- Input: local JSONL manifest supplied by the operator.
+- Each repository must have a valid owner/name identifier, `allowlisted=true`, and `access=READ_ONLY`.
+- Each relationship target must also be present in the allowlist.
+- Each relationship requires a type, a status, and one or more evidence IDs.
+- Supported relationship statuses: `VERIFIED`, `COMPANY_REPORTED`, `HISTORICAL_LINK`, `UNVERIFIED_CLAIM`.
+- The module does not infer relationships from similar names, shared words, owners, or repository metadata.
+- Evidence IDs are references only; they are not independently validated source documents.
+- The `VERIFIED` label is a manifest assertion, not an independent verification performed by this module.
+- Repository access policy is declared in the manifest; live GitHub permissions are not audited.
+
+Example manifest (synthetic fixture only):
+```json
+{"full_name":"org/core","access":"READ_ONLY","allowlisted":true,"repository_role":"core","relationships":[{"target":"org/docs","relationship_type":"DOCUMENTS","status":"UNVERIFIED_CLAIM","evidence_ids":["evidence-ref-001"]}]}
+{"full_name":"org/docs","access":"READ_ONLY","allowlisted":true,"repository_role":"documentation","relationships":[]}
+```
 
 ## Evidence semantics
 - SOURCE_VERIFIED: the local scanner directly observed file bytes and calculated the digest.
 - STATIC_ANALYSIS_ONLY: a relationship or declaration was derived from syntax and registry observations; it is not runtime proof.
 - UNVALIDATED_STATIC_DECLARATION: a function or class declaration was observed, but export status, callability, permissions, and behavior are not verified.
+- ALLOWLIST_DECLARATION_ONLY: repository identity and read-only policy are declarations in the local manifest, not a live remote audit.
+- DECLARED_EVIDENCE_REFERENCE_ONLY: a relationship and its evidence IDs were explicitly listed; evidence content was not independently checked.
 - SOURCE_UNVERIFIED: a claim or reference has not been checked against source bytes.
 - SYNTHETIC_FIXTURE: test-only data created by tests.
 - SIMULATION_ASSUMPTION: an explicitly declared simulation assumption.
@@ -37,14 +58,16 @@ python -m unittest discover -s tests -v
 python -m src.nebula_self_knowledge scan /absolute/path/to/repository --registry /absolute/path/outside/repository/code_registry.jsonl
 python -m src.dependency_mapper /absolute/path/to/code_registry.jsonl --output /absolute/path/to/dependency_map.jsonl
 python -m src.capability_mapper /absolute/path/to/code_registry.jsonl --output /absolute/path/to/capability_catalog.jsonl
+python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jsonl --output /absolute/path/to/repository_inventory.jsonl
 ```
 
 ## Boundaries
-- No remote repository enumeration or cloning is implemented.
+- No remote repository enumeration, GitHub API calls, or cloning is implemented.
 - No network, credential, secret, or provider access.
 - No discovered code, function, class, or decorator is executed.
 - No dependency is installed or resolved against package registries.
 - No runtime call graph, API contract, permission, or safety claim is inferred.
+- No ownership or affiliation is inferred from names or metadata.
 - No merge, deployment, or automatic repository mutation.
 - GitHub Actions runs only the unit-test suite.
-- Code registry, dependency map, and capability catalog are append-only JSONL snapshots.
+- Code registry, dependency map, capability catalog, and repository inventory are append-only JSONL snapshots.
