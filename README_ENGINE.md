@@ -51,6 +51,19 @@ print(report)
 
 The method is deterministic and in-memory only. It does not read file paths, contact GitHub, write snapshots, execute discovered code, or verify runtime callability or ownership. Static imports, declarations, and allowlist relationships retain their original evidence limitations. The report explicitly marks unresolved/ambiguous imports, unvalidated declarations, and declared relationship references for review.
 
+### MINTRA review planning
+
+MINTRA can convert an intelligence report into a deterministic, prioritized review queue without executing any task:
+
+```python
+plan = MINTRAAgent().build_review_plan(report)
+print(plan["plan_id"], plan["status"])
+for task in plan["tasks"]:
+    print(task["priority"], task["task_type"], task["task_id"])
+```
+
+Task and plan IDs are SHA-256 digests of canonical task data. They provide stable identifiers for identical inputs; they do not prove source authenticity. Unknown finding types are retained as high-priority manual-review tasks rather than silently discarded. Every task remains `NOT_EXECUTED`, `owner_approval_required=true`, and the plan has `execution_enabled=false`. No task queue is persisted and no external system is contacted.
+
 ## Repository intelligence
 
 The repository intelligence circuit reads only an operator-supplied JSONL allowlist. Every repository record must explicitly set `allowlisted=true` and `access=READ_ONLY`. Relationship targets must also be allowlisted, and every edge must include a relationship type, status, and evidence IDs.
