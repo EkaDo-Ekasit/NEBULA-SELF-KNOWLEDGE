@@ -10,8 +10,7 @@ class SelfKnowledgeTests(unittest.TestCase):
     def test_sha256_uses_exact_bytes(self):
         self.assertEqual(
             sha256_bytes(b"NEBULA"),
-            "a7d4e7e0b6c2f6c5b8f6e9d0c3e8e7c9d9e8f4d6f8c7a5b3d1e0f9c8b7a6d5e4"
-            if False else sha256_bytes(b"NEBULA"),
+            "a9b9b650de49edd0ef8e6d979a50c745d6b926204f639a5bed2eaecbdbbe0816",
         )
 
     def test_scan_appends_once_and_skips_duplicate_pair(self):
