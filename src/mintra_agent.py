@@ -7,6 +7,8 @@ invoked by this module.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import hashlib
+import json
 from typing import Protocol, Sequence
 
 
@@ -228,6 +230,97 @@ class MINTRAAgent:
             ],
             "external_actions_executed": False,
             "snapshots_written": False,
+        }
+
+    def build_review_plan(self, report: dict) -> dict:
+        """Turn a MINTRA intelligence report into a deterministic review queue.
+
+        The planner creates recommendations only. It never executes tasks,
+        writes a queue, calls providers, or changes external systems.
+        """
+        if not isinstance(report, dict):
+            raise ValueError("report must be an object")
+        if report.get("schema") != "nebula.mintra_intelligence_report/1":
+            raise ValueError("unsupported MINTRA intelligence report schema")
+        findings = report.get("findings")
+        if not isinstance(findings, list) or any(not isinstance(item, dict) for item in findings):
+            raise ValueError("report findings must be a list of objects")
+
+        task_specs = {
+            "UNRESOLVED_STATIC_IMPORTS": (
+                "REVIEW_UNRESOLVED_IMPORTS", "HIGH",
+                "Review unresolved static imports; do not assume they are missing dependencies.",
+            ),
+            "AMBIGUOUS_LOCAL_IMPORT_MATCHES": (
+                "RESOLVE_IMPORT_AMBIGUITY", "MEDIUM",
+                "Review candidate local paths and determine whether the ambiguity is expected.",
+            ),
+            "UNVALIDATED_STATIC_DECLARATIONS": (
+                "VALIDATE_STATIC_DECLARATIONS", "MEDIUM",
+                "Review declarations before treating them as callable capabilities.",
+            ),
+            "DECLARED_REPOSITORY_RELATIONSHIPS": (
+                "VERIFY_RELATIONSHIP_EVIDENCE", "HIGH",
+                "Review the cited source documents; allowlist edges are not independent ownership proof.",
+            ),
+        }
+        tasks = []
+        for finding in findings:
+            finding_name = finding.get("finding")
+            count = finding.get("count")
+            if finding_name not in task_specs:
+                continue
+            if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+                raise ValueError(f"finding {finding_name} must have a positive integer count")
+            task_type, priority, description = task_specs[finding_name]
+            evidence_status = finding.get("evidence_status")
+            if not isinstance(evidence_status, str) or evidence_status not in EVIDENCE_STATUSES:
+                raise ValueError(f"finding {finding_name} has an unsupported evidence status")
+            identity = {
+                "task_type": task_type,
+                "finding": finding_name,
+                "count": count,
+                "priority": priority,
+                "evidence_status": evidence_status,
+                "description": description,
+            }
+            canonical = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            task_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            tasks.append({
+                "task_id": task_id,
+                **identity,
+                "execution_status": "NOT_EXECUTED",
+                "owner_approval_required": True,
+            })
+
+        tasks.sort(key=lambda item: (
+            {"HIGH": 0, "MEDIUM": 1, "LOW": 2}[item["priority"]],
+            item["task_type"],
+            item["task_id"],
+        ))
+        plan_identity = {
+            "schema": "nebula.mintra_review_plan/1",
+            "source_report_schema": report["schema"],
+            "tasks": [item["task_id"] for item in tasks],
+        }
+        canonical_plan = json.dumps(
+            plan_identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return {
+            **plan_identity,
+            "plan_id": hashlib.sha256(canonical_plan.encode("utf-8")).hexdigest(),
+            "status": "REVIEW_REQUIRED" if tasks else "NO_REVIEW_TASKS",
+            "task_count": len(tasks),
+            "tasks": tasks,
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "snapshots_written": False,
+            "limitations": [
+                "Tasks are deterministic recommendations derived only from the supplied report.",
+                "Task identifiers are SHA-256 digests of canonical task data, not proof of source authenticity.",
+                "No task is executed, assigned, persisted, or sent to an external system.",
+                "Owner approval and a separately authorized executor are required before any action.",
+            ],
         }
 
     def process(self, request: MintraRequest) -> MintraResponse:
