@@ -35,6 +35,16 @@ Build an evidence-first, read-only inventory, static dependency map, static decl
 - Requested actions remain unexecuted and require a separately implemented adapter and explicit owner approval.
 - Persistent memory and independent agency are not implemented or claimed.
 
+## MINTRA intelligence orchestration
+
+- MINTRAAgent.inspect_repository() consumes already-loaded code-registry records and an optional explicit repository allowlist.
+- It reuses build_dependency_map, build_capability_catalog, and build_repository_inventory; it does not create replacement analysis engines.
+- The report preserves source path and source SHA-256 references supplied by the registry.
+- Unresolved and ambiguous imports remain STATIC_ANALYSIS_ONLY; declaration entries remain unvalidated and callable_verified=false.
+- Repository relationship edges remain explicit allowlist declarations; evidence references are not independently verified and ownership is not inferred.
+- The method is in-memory only: no filesystem reads/writes, network, GitHub API, code execution, snapshot append, merge, or deployment.
+- Output schema: nebula.mintra_intelligence_report/1.
+
 ## Repository intelligence contract
 - Input: local JSONL manifest supplied by the operator.
 - Each repository must have a valid owner/name identifier, `allowlisted=true`, and `access=READ_ONLY`.
