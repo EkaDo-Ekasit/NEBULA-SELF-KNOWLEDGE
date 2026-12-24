@@ -54,33 +54,26 @@ def _candidate_modules(source_path: str, observation: dict) -> list[str]:
 
     if level:
         source_parts = list(Path(source_path).with_suffix("").parts)
-        if source_parts and source_parts[-1] == "__init__":
-            package_parts = source_parts
-        else:
-            package_parts = source_parts[:-1]
+        package_parts = (
+            source_parts if source_parts and source_parts[-1] == "__init__"
+            else source_parts[:-1]
+        )
         keep = len(package_parts) - (level - 1)
         if keep < 0:
             return []
-        base = package_parts[:keep]
-        if module:
-            base.extend(str(module).split("."))
-        base_name = ".".join(base)
-        candidates = [base_name] if base_name else []
-        if not module:
-            candidates.extend(
-                ".".join(base + [str(name)])
-                for name in names if name != "*"
-            )
-        return candidates
+        prefix = package_parts[:keep]
+    else:
+        prefix = []
 
-    if not module:
-        return []
-    candidates = [str(module)]
+    base = prefix + (str(module).split(".") if module else [])
+    candidates = []
+    if base:
+        candidates.append(".".join(base))
     candidates.extend(
-        str(module) + "." + str(name)
+        ".".join(base + [str(name)])
         for name in names if name != "*"
     )
-    return candidates
+    return list(dict.fromkeys(candidates))
 
 
 def build_dependency_map(records: list[dict]) -> dict:
@@ -95,15 +88,26 @@ def build_dependency_map(records: list[dict]) -> dict:
             if not isinstance(observation, dict):
                 continue
             candidates = _candidate_modules(source, observation)
-            target_module = next((item for item in candidates if item in index), None)
+            matches = [item for item in candidates if item in index]
+            if len(matches) == 1:
+                status = "LOCAL_FILE_MATCH"
+                target_module = matches[0]
+            elif len(matches) > 1:
+                status = "AMBIGUOUS_LOCAL_MATCH"
+                target_module = None
+            else:
+                status = "UNRESOLVED"
+                target_module = None
             edges.append({
                 "source_path": source,
                 "line": observation.get("line"),
                 "import_module": observation.get("module"),
                 "import_names": observation.get("names", []),
+                "candidate_modules": candidates,
+                "matched_modules": matches,
                 "target_module": target_module,
                 "target_path": index.get(target_module) if target_module else None,
-                "status": "LOCAL_FILE_MATCH" if target_module else "UNRESOLVED",
+                "status": status,
                 "evidence_status": "STATIC_ANALYSIS_ONLY",
             })
     edges.sort(key=lambda item: (
@@ -114,11 +118,13 @@ def build_dependency_map(records: list[dict]) -> dict:
         "module_count": len(index),
         "edge_count": len(edges),
         "matched_edges": sum(edge["status"] == "LOCAL_FILE_MATCH" for edge in edges),
+        "ambiguous_edges": sum(edge["status"] == "AMBIGUOUS_LOCAL_MATCH" for edge in edges),
         "unresolved_edges": sum(edge["status"] == "UNRESOLVED" for edge in edges),
         "edges": edges,
         "limitations": [
             "Static import syntax does not prove runtime execution or successful imports.",
             "UNRESOLVED may mean external dependency, dynamic import, missing file, or unsupported syntax.",
+            "AMBIGUOUS_LOCAL_MATCH means multiple local paths fit the observed import syntax.",
             "No external package registry or network lookup is performed.",
         ],
     }
@@ -165,6 +171,7 @@ def map_registry(registry: Path, output: Path) -> dict:
         "source_registry_sha256": snapshot_digest,
         "edge_count": report["edge_count"],
         "matched_edges": report["matched_edges"],
+        "ambiguous_edges": report["ambiguous_edges"],
         "unresolved_edges": report["unresolved_edges"],
     }
 
