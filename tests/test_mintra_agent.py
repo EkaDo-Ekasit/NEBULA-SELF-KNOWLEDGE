@@ -72,6 +72,55 @@ class MintraAgentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MintraRequest("   ")
 
+    def test_repository_inspection_reconciles_existing_circuits(self):
+        records = [
+            {
+                "path": "src/a.py", "sha256": "a" * 64, "language": "python",
+                "evidence_status": "SOURCE_VERIFIED",
+                "imports": [
+                    {"kind": "STATIC_IMPORT_OBSERVED", "module": "src.b", "names": [], "level": 0, "line": 1},
+                    {"kind": "STATIC_IMPORT_OBSERVED", "module": "external_pkg", "names": [], "level": 0, "line": 2},
+                ],
+                "declarations": [
+                    {"kind": "FUNCTION_DECLARATION", "name": "run", "qualified_name": "run",
+                     "line": 4, "end_line": 5, "is_async": False, "decorators": []}
+                ],
+            },
+            {
+                "path": "src/b.py", "sha256": "b" * 64, "language": "python",
+                "evidence_status": "SOURCE_VERIFIED", "imports": [], "declarations": [],
+            },
+        ]
+        allowlist = [
+            {"full_name": "org/core", "access": "READ_ONLY", "allowlisted": True,
+             "repository_role": "core",
+             "relationships": [{"target": "org/docs", "relationship_type": "DOCUMENTS",
+                                "status": "UNVERIFIED_CLAIM", "evidence_ids": ["ref-001"]}]},
+            {"full_name": "org/docs", "access": "READ_ONLY", "allowlisted": True,
+             "repository_role": "docs", "relationships": []},
+        ]
+
+        report = MINTRAAgent().inspect_repository(records, allowlist)
+        self.assertEqual(report["status"], "INSPECTED_WITH_LIMITATIONS")
+        self.assertEqual(report["dependency_summary"]["matched_edges"], 1)
+        self.assertEqual(report["dependency_summary"]["unresolved_edges"], 1)
+        self.assertEqual(report["capability_summary"]["function_count"], 1)
+        self.assertFalse(report["capability_summary"]["callable_verified"])
+        self.assertEqual(report["repository_summary"]["relationship_count"], 1)
+        self.assertFalse(report["repository_summary"]["ownership_independently_verified"])
+        self.assertFalse(report["external_actions_executed"])
+        self.assertFalse(report["snapshots_written"])
+        self.assertEqual(len(report["source_references"]), 2)
+
+    def test_repository_inspection_rejects_non_object_records(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent().inspect_repository([{"path": "ok.py"}, "not-an-object"])
+
+    def test_repository_inspection_empty_context_is_explicit(self):
+        report = MINTRAAgent().inspect_repository([])
+        self.assertEqual(report["status"], "NO_SOURCE_RECORDS")
+        self.assertEqual(report["source_record_count"], 0)
+
     def test_evidence_status_registry_is_nonempty(self):
         self.assertIn("NOT_AVAILABLE", EVIDENCE_STATUSES)
         self.assertIn("SYNTHETIC_FIXTURE", EVIDENCE_STATUSES)
