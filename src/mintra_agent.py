@@ -147,7 +147,11 @@ class MINTRAAgent:
             digest = record.get("sha256")
             if isinstance(path, str) and isinstance(digest, str):
                 declared_status = record.get("evidence_status")
-                status = declared_status if declared_status in EVIDENCE_STATUSES else "SOURCE_UNVERIFIED"
+                status = (
+                    declared_status
+                    if isinstance(declared_status, str) and declared_status in EVIDENCE_STATUSES
+                    else "SOURCE_UNVERIFIED"
+                )
                 source_references.append({
                     "evidence_id": f"registry-record:{path}:{digest}",
                     "status": status,
