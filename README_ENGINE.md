@@ -1,24 +1,29 @@
-# NEBULA Self-Knowledge Engine — Foundation
+# NEBULA Self-Knowledge Engine — Repository Discovery Foundation
 
-This repository contains the first local, read-only inventory circuit.
+NEBULA's first circuit inventories local source files and derives a conservative static dependency map. It does not execute inspected code or contact external services.
 
-## Run
+## Quick start
 
 Requires Python 3.10+ and no third-party dependencies.
 
 ```bash
 python -m unittest discover -s tests -v
+
 python -m src.nebula_self_knowledge scan /absolute/path/to/repository \
   --registry /absolute/path/outside/repository/code_registry.jsonl
+
+python -m src.dependency_mapper /absolute/path/to/code_registry.jsonl \
+  --output /absolute/path/to/dependency_map.jsonl
 ```
 
-The registry is JSON Lines. Each record binds a relative path to the SHA-256 of the exact bytes read. Re-running a scan skips an already recorded (path, digest) pair; changed content creates a new record and does not erase the old one.
+## What the map means
 
-## Important limits
+- `LOCAL_FILE_MATCH`: a static import string matched a Python file path in the registry.
+- `UNRESOLVED`: no local path match was found. This is not proof of a missing dependency.
+- `STATIC_ANALYSIS_ONLY`: the relationship is derived from syntax and registry path matching, not runtime tracing.
 
-- The scanner only examines the local directory explicitly provided.
-- It does not clone or enumerate GitHub repositories.
-- It does not execute scanned code.
-- Python imports are syntax-level observations, not proof that dependencies resolve.
-- A local byte hash does not prove remote commit identity, authorship, safety, or correctness.
-- No network access, secrets access, deployment, merge, or automatic changes are implemented.
+Both JSONL outputs preserve prior observations and skip duplicate snapshots.
+
+## Safety boundary
+
+No network access, credential access, code execution, package installation, deployment, merge, or automated external write is implemented. GitHub Actions runs unit tests only.

@@ -66,12 +66,15 @@ def python_import_observations(data: bytes, relative_path: str) -> list[dict]:
                 observations.append({
                     "kind": "STATIC_IMPORT_OBSERVED",
                     "module": alias.name,
+                    "names": [],
+                    "level": 0,
                     "line": node.lineno,
                 })
         elif isinstance(node, ast.ImportFrom):
             observations.append({
                 "kind": "STATIC_IMPORT_OBSERVED",
                 "module": node.module,
+                "names": [alias.name for alias in node.names],
                 "level": node.level,
                 "line": node.lineno,
             })
