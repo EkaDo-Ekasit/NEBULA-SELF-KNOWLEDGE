@@ -1,10 +1,10 @@
-# NEBULA Self-Knowledge Engine — Repository Discovery Foundation
+# NEBULA Self-Knowledge Engine — Repository Discovery and MINTRA Core
 
-NEBULA inventories explicitly supplied local source files, derives conservative static dependency edges, catalogs syntactic Python declarations, and builds a repository relationship inventory from an explicit local allowlist. It does not execute inspected code or contact external services.
+NEBULA inventories explicitly supplied local source files, derives conservative static dependency edges, catalogs syntactic Python declarations, and builds repository relationship inventories from explicit local allowlists. MINTRA adds an evidence-aware AI orchestration shell. No model provider is bundled or connected by default.
 
 ## Quick start
 
-Requires Python 3.10+ and no third-party dependencies.
+Requires Python 3.10+ and no third-party dependencies for the repository engine and MINTRA core contract.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -13,6 +13,27 @@ python -m src.dependency_mapper /absolute/path/to/code_registry.jsonl --output /
 python -m src.capability_mapper /absolute/path/to/code_registry.jsonl --output /absolute/path/to/capability_catalog.jsonl
 python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jsonl --output /absolute/path/to/repository_inventory.jsonl
 ```
+
+## MINTRA AI orchestration core
+
+Files:
+- `src/mintra_agent.py`: MINTRA identity, request/evidence contracts, optional model-provider interface, and orchestration flow.
+- `src/mintra_identity.json`: machine-readable identity and governance manifest.
+- `tests/test_mintra_agent.py`: tests for identity, evidence validation, provider injection, and action boundaries.
+
+Minimal use without a model provider:
+
+```python
+from src.mintra_agent import MINTRAAgent, MintraRequest
+
+mintra = MINTRAAgent()
+result = mintra.process(MintraRequest(message="Review the supplied evidence"))
+print(result.to_dict())
+```
+
+Without an explicitly injected provider, MINTRA returns `MODEL_NOT_CONFIGURED` and does not invent an answer. A provider can be injected by an operator through the `MintraModelProvider` contract. This repository does not include provider credentials, network code, or a specific LLM adapter.
+
+With a provider, generated text is labeled `MODEL_OUTPUT_REQUIRES_EVIDENCE_REVIEW`. MINTRA does not execute tools or external actions; requested actions remain blocked pending a separately implemented and owner-authorized adapter.
 
 ## Repository intelligence
 
@@ -36,6 +57,6 @@ Example manifest (synthetic fixture only):
 
 The dependency map's LOCAL_FILE_MATCH means a static import string matched a Python file path in the registry. UNRESOLVED is not proof of a missing dependency.
 
-## Safety boundary
+## Safety and evidence boundary
 
-No network access, credential access, code execution, decorator execution, package installation, remote repository enumeration, deployment, merge, or automated external write is implemented. GitHub Actions runs unit tests only. All JSONL outputs preserve prior observations and skip duplicate source snapshots.
+No network access, credential access, code execution of scanned files, decorator execution, package installation, remote repository enumeration, deployment, merge, or automated external write is implemented. GitHub Actions runs unit tests only. All JSONL outputs preserve prior observations and skip duplicate source snapshots. MINTRA's identity manifest describes software roles and policies; it is not evidence of consciousness, independent agency, or persistent memory.
