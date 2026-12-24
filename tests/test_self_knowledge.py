@@ -67,6 +67,36 @@ class SelfKnowledgeTests(unittest.TestCase):
         self.assertEqual(result["matched_edges"], 2)
         self.assertTrue(all(edge["target_path"] == "src/core.py" for edge in result["edges"]))
 
+    def test_from_relative_import_maps_named_local_submodule(self):
+        records = [
+            {
+                "path": "src/app.py", "language": "python",
+                "imports": [{
+                    "module": None, "names": ["helper"], "level": 1, "line": 1,
+                }],
+            },
+            {"path": "src/helper.py", "language": "python", "imports": []},
+        ]
+        result = build_dependency_map(records)
+        self.assertEqual(result["matched_edges"], 1)
+        self.assertEqual(result["edges"][0]["target_path"], "src/helper.py")
+
+    def test_ambiguous_import_is_not_reported_as_verified_edge(self):
+        records = [
+            {
+                "path": "src/app.py", "language": "python",
+                "imports": [{
+                    "module": "src.core", "names": ["helper"],
+                    "level": 0, "line": 1,
+                }],
+            },
+            {"path": "src/core.py", "language": "python", "imports": []},
+            {"path": "src/core/helper.py", "language": "python", "imports": []},
+        ]
+        result = build_dependency_map(records)
+        self.assertEqual(result["ambiguous_edges"], 1)
+        self.assertIsNone(result["edges"][0]["target_path"])
+
     def test_dependency_map_marks_unresolved_without_guessing(self):
         records = [{
             "path": "src/app.py", "language": "python",
