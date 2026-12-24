@@ -35,6 +35,22 @@ Without an explicitly injected provider, MINTRA returns `MODEL_NOT_CONFIGURED` a
 
 With a provider, generated text is labeled `MODEL_OUTPUT_REQUIRES_EVIDENCE_REVIEW`. MINTRA does not execute tools or external actions; requested actions remain blocked pending a separately implemented and owner-authorized adapter.
 
+### MINTRA repository intelligence orchestration
+
+MINTRA can reconcile already-loaded outputs from the existing dependency mapper, capability mapper, and repository intelligence circuit:
+
+```python
+from src.mintra_agent import MINTRAAgent
+
+report = MINTRAAgent().inspect_repository(
+    code_registry_records=code_registry_records,
+    repository_allowlist_records=repository_allowlist_records,
+)
+print(report)
+```
+
+The method is deterministic and in-memory only. It does not read file paths, contact GitHub, write snapshots, execute discovered code, or verify runtime callability or ownership. Static imports, declarations, and allowlist relationships retain their original evidence limitations. The report explicitly marks unresolved/ambiguous imports, unvalidated declarations, and declared relationship references for review.
+
 ## Repository intelligence
 
 The repository intelligence circuit reads only an operator-supplied JSONL allowlist. Every repository record must explicitly set `allowlisted=true` and `access=READ_ONLY`. Relationship targets must also be allowlisted, and every edge must include a relationship type, status, and evidence IDs.

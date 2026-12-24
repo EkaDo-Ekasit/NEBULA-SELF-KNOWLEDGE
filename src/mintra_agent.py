@@ -113,6 +113,123 @@ class MINTRAAgent:
             "source_uri": item.source_uri,
         } for item in items)
 
+    def inspect_repository(
+        self,
+        code_registry_records: list[dict],
+        repository_allowlist_records: list[dict] | None = None,
+    ) -> dict:
+        """Reconcile existing NEBULA intelligence circuits in memory only.
+
+        Inputs are already-read JSON objects. This method does not read paths,
+        contact GitHub, write snapshots, execute discovered code, or infer
+        runtime behavior.
+        """
+        if not isinstance(code_registry_records, list) or any(
+            not isinstance(item, dict) for item in code_registry_records
+        ):
+            raise ValueError("code_registry_records must be a list of JSON objects")
+        allowlist = [] if repository_allowlist_records is None else repository_allowlist_records
+        if not isinstance(allowlist, list) or any(not isinstance(item, dict) for item in allowlist):
+            raise ValueError("repository_allowlist_records must be a list of JSON objects")
+
+        # Import existing mappers only when this orchestration path is requested.
+        from src.capability_mapper import build_capability_catalog
+        from src.dependency_mapper import build_dependency_map
+        from src.repository_intelligence import build_repository_inventory
+
+        dependencies = build_dependency_map(code_registry_records)
+        capabilities = build_capability_catalog(code_registry_records)
+        repositories = build_repository_inventory(allowlist)
+
+        source_references = []
+        for record in code_registry_records:
+            path = record.get("path")
+            digest = record.get("sha256")
+            if isinstance(path, str) and isinstance(digest, str):
+                declared_status = record.get("evidence_status")
+                status = (
+                    declared_status
+                    if isinstance(declared_status, str) and declared_status in EVIDENCE_STATUSES
+                    else "SOURCE_UNVERIFIED"
+                )
+                source_references.append({
+                    "evidence_id": f"registry-record:{path}:{digest}",
+                    "status": status,
+                    "source_path": path,
+                    "source_sha256": digest,
+                })
+        source_references.sort(key=lambda item: (item["source_path"], item["source_sha256"]))
+
+        findings = []
+        for key, finding, meaning in (
+            ("unresolved_edges", "UNRESOLVED_STATIC_IMPORTS",
+             "No registered local Python path matched; this does not prove a missing dependency."),
+            ("ambiguous_edges", "AMBIGUOUS_LOCAL_IMPORT_MATCHES",
+             "More than one registered local path matched an observed import."),
+        ):
+            if dependencies[key]:
+                findings.append({
+                    "finding": finding, "count": dependencies[key],
+                    "evidence_status": "STATIC_ANALYSIS_ONLY", "meaning": meaning,
+                })
+        if capabilities["declaration_count"]:
+            findings.append({
+                "finding": "UNVALIDATED_STATIC_DECLARATIONS",
+                "count": capabilities["declaration_count"],
+                "evidence_status": "STATIC_ANALYSIS_ONLY",
+                "meaning": "Declarations are syntax observations, not verified callable capabilities.",
+            })
+        if repositories["relationship_count"]:
+            findings.append({
+                "finding": "DECLARED_REPOSITORY_RELATIONSHIPS",
+                "count": repositories["relationship_count"],
+                "evidence_status": "DECLARED_EVIDENCE_REFERENCE_ONLY",
+                "meaning": "Edges came from the supplied allowlist; evidence references were not independently verified.",
+            })
+
+        limitations = list(dict.fromkeys(
+            dependencies["limitations"] + capabilities["limitations"] + repositories["limitations"]
+        ))
+        return {
+            "agent": "MINTRA",
+            "schema": "nebula.mintra_intelligence_report/1",
+            "status": "INSPECTED_WITH_LIMITATIONS" if code_registry_records or allowlist else "NO_SOURCE_RECORDS",
+            "operating_mode": "PUBLIC_READ_ONLY",
+            "source_record_count": len(code_registry_records),
+            "source_references": source_references,
+            "dependency_summary": {
+                "module_count": dependencies["module_count"],
+                "edge_count": dependencies["edge_count"],
+                "matched_edges": dependencies["matched_edges"],
+                "ambiguous_edges": dependencies["ambiguous_edges"],
+                "unresolved_edges": dependencies["unresolved_edges"],
+                "evidence_status": "STATIC_ANALYSIS_ONLY",
+            },
+            "capability_summary": {
+                "declaration_count": capabilities["declaration_count"],
+                "function_count": capabilities["function_count"],
+                "class_count": capabilities["class_count"],
+                "callable_verified": False,
+                "evidence_status": "STATIC_ANALYSIS_ONLY",
+            },
+            "repository_summary": {
+                "repository_count": repositories["repository_count"],
+                "relationship_count": repositories["relationship_count"],
+                "evidence_status": "ALLOWLIST_DECLARATION_ONLY",
+                "ownership_independently_verified": False,
+            },
+            "findings": findings,
+            "limitations": limitations,
+            "next_steps": [
+                "REVIEW_SOURCE_REFERENCES_AND_PROVENANCE",
+                "REVIEW_UNRESOLVED_AND_AMBIGUOUS_STATIC_IMPORTS",
+                "VALIDATE_DECLARATIONS_BEFORE_TREATING_THEM_AS_CAPABILITIES",
+                "VERIFY_RELATIONSHIP_EVIDENCE_OUTSIDE_THIS_STATIC_ENGINE",
+            ],
+            "external_actions_executed": False,
+            "snapshots_written": False,
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
