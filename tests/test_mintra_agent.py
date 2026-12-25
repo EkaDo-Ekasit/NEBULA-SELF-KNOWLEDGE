@@ -257,6 +257,95 @@ class MintraAgentTests(unittest.TestCase):
         self.assertEqual(first["evidence_coverage"], second["evidence_coverage"])
         self.assertEqual(first["consensus_id"], second["consensus_id"])
 
+    def test_evidence_review_trail_appends_hash_chained_entries(self):
+        first = {
+            "review_id": "review-001", "evidence_id": "source-001",
+            "reviewer_id": "reviewer-a", "reviewed_at": "2026-12-25T10:00:00+07:00",
+            "review_status": "REFERENCE_CHECKED", "review_note": "Reference ID exists.",
+        }
+        second = {
+            "review_id": "review-002", "evidence_id": "source-001",
+            "reviewer_id": "reviewer-b", "reviewed_at": "2026-12-25T11:00:00+07:00",
+            "review_status": "SOURCE_CHECK_REQUIRED", "review_note": "Source support not assessed.",
+        }
+        result = MINTRAAgent.append_evidence_review_trail([], [first, second])
+        self.assertEqual(result["appended_count"], 2)
+        self.assertTrue(result["verification"]["valid"])
+        self.assertEqual(result["entries"][0]["previous_entry_hash"], "GENESIS")
+        self.assertEqual(
+            result["entries"][1]["previous_entry_hash"],
+            result["entries"][0]["entry_hash"],
+        )
+        self.assertFalse(result["external_actions_executed"])
+        self.assertEqual(result["persistence"], "NOT_PERFORMED_IN_MEMORY_RESULT_ONLY")
+
+    def test_evidence_review_trail_preserves_existing_entries(self):
+        initial = MINTRAAgent.append_evidence_review_trail([], [{
+            "review_id": "review-001", "evidence_id": "source-001",
+            "reviewer_id": "reviewer-a", "reviewed_at": "2026-12-25T10:00:00Z",
+            "review_status": "NOT_ASSESSED", "review_note": "Initial note.",
+        }])
+        prior = [dict(item) for item in initial["entries"]]
+        extended = MINTRAAgent.append_evidence_review_trail(prior, [{
+            "review_id": "review-002", "evidence_id": "source-002",
+            "reviewer_id": "reviewer-b", "reviewed_at": "2026-12-25T11:00:00Z",
+            "review_status": "DISPUTED", "review_note": "Requires reconciliation.",
+        }])
+        self.assertEqual(prior, initial["entries"])
+        self.assertEqual(extended["entries"][:1], prior)
+        self.assertEqual(len(extended["entries"]), 2)
+
+    def test_evidence_review_trail_detects_content_tampering(self):
+        result = MINTRAAgent.append_evidence_review_trail([], [{
+            "review_id": "review-001", "evidence_id": "source-001",
+            "reviewer_id": "reviewer-a", "reviewed_at": "2026-12-25T10:00:00Z",
+            "review_status": "REFERENCE_CHECKED", "review_note": "Original note.",
+        }])
+        altered = [dict(result["entries"][0])]
+        altered[0]["review_note"] = "Altered note."
+        verification = MINTRAAgent.verify_evidence_review_trail(altered)
+        self.assertFalse(verification["valid"])
+        self.assertEqual(verification["failure_reason"], "ENTRY_HASH_MISMATCH")
+
+    def test_evidence_review_trail_detects_broken_chain_and_sequence(self):
+        result = MINTRAAgent.append_evidence_review_trail([], [
+            {"review_id": "review-001", "evidence_id": "source-001",
+             "reviewer_id": "reviewer-a", "reviewed_at": "2026-12-25T10:00:00Z",
+             "review_status": "REFERENCE_CHECKED", "review_note": "First."},
+            {"review_id": "review-002", "evidence_id": "source-002",
+             "reviewer_id": "reviewer-a", "reviewed_at": "2026-12-25T11:00:00Z",
+             "review_status": "NOT_ASSESSED", "review_note": "Second."},
+        ])
+        altered = [dict(item) for item in result["entries"]]
+        altered[1]["previous_entry_hash"] = "0" * 64
+        altered[1]["entry_hash"] = MINTRAAgent._review_entry_hash(altered[1])
+        verification = MINTRAAgent.verify_evidence_review_trail(altered)
+        self.assertFalse(verification["valid"])
+        self.assertEqual(verification["failure_reason"], "BROKEN_PREVIOUS_HASH_LINK")
+
+    def test_evidence_review_trail_rejects_duplicate_ids_and_invalid_timestamp(self):
+        review = {
+            "review_id": "review-001", "evidence_id": "source-001",
+            "reviewer_id": "reviewer-a", "reviewed_at": "2026-12-25T10:00:00Z",
+            "review_status": "REFERENCE_CHECKED", "review_note": "Checked.",
+        }
+        with self.assertRaises(ValueError):
+            MINTRAAgent.append_evidence_review_trail([], [review, review])
+        with self.assertRaises(ValueError):
+            MINTRAAgent.append_evidence_review_trail([], [
+                dict(review, reviewed_at="2026-12-25T10:00:00")
+            ])
+        with self.assertRaises(ValueError):
+            MINTRAAgent.append_evidence_review_trail([], [
+                dict(review, review_status="MADE_UP_STATUS")
+            ])
+
+    def test_evidence_review_trail_rejects_invalid_existing_trail(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent.append_evidence_review_trail(
+                [{"schema": "invalid"}], []
+            )
+
     def test_empty_message_is_rejected(self):
         with self.assertRaises(ValueError):
             MintraRequest("   ")
