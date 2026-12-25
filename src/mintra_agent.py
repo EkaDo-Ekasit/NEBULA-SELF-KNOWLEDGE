@@ -780,6 +780,174 @@ class MINTRAAgent:
             "snapshots_written": False,
         }
 
+
+    @classmethod
+    def build_claim_traceability(cls, consensus_report: dict, review_trail: list[dict] | None = None) -> dict:
+        """Link each claim to observations, catalog evidence, and review-trail entries.
+
+        This is a deterministic reference-path audit. It does not assess source
+        authenticity, reviewer identity, or whether evidence logically supports a claim.
+        """
+        if not isinstance(consensus_report, dict):
+            raise ValueError("consensus_report must be an object")
+        if consensus_report.get("schema") != "nebula.mintra_evidence_consensus/1":
+            raise ValueError("unsupported evidence consensus schema")
+        observations = consensus_report.get("observations")
+        claims = consensus_report.get("claims")
+        catalog = consensus_report.get("evidence_catalog")
+        if not isinstance(observations, list) or any(not isinstance(x, dict) for x in observations):
+            raise ValueError("consensus observations must be a list of objects")
+        if not isinstance(claims, list) or any(not isinstance(x, dict) for x in claims):
+            raise ValueError("consensus claims must be a list of objects")
+        if not isinstance(catalog, list) or any(not isinstance(x, dict) for x in catalog):
+            raise ValueError("evidence_catalog must be a list of objects")
+
+        evidence_by_id = {}
+        for item in catalog:
+            evidence_id = item.get("evidence_id")
+            if not isinstance(evidence_id, str) or not evidence_id.strip():
+                raise ValueError("catalog entries require a non-empty evidence_id")
+            if evidence_id in evidence_by_id:
+                raise ValueError(f"duplicate catalog evidence_id: {evidence_id}")
+            evidence_by_id[evidence_id] = item
+
+        claim_by_id = {}
+        for claim in claims:
+            claim_id = claim.get("claim_id")
+            if not isinstance(claim_id, str) or not claim_id.strip():
+                raise ValueError("claims require a non-empty claim_id")
+            if claim_id in claim_by_id:
+                raise ValueError(f"duplicate claim_id: {claim_id}")
+            claim_by_id[claim_id] = claim
+
+        observations_by_claim = {claim_id: [] for claim_id in claim_by_id}
+        for observation in observations:
+            claim_id = observation.get("claim_id")
+            if claim_id not in observations_by_claim:
+                raise ValueError(f"observation references unknown claim_id: {claim_id}")
+            observation_id = observation.get("observation_id")
+            if not isinstance(observation_id, str) or not observation_id.strip():
+                raise ValueError("observations require a non-empty observation_id")
+            observations_by_claim[claim_id].append(observation)
+
+        trail_entries = [] if review_trail is None else review_trail
+        if not isinstance(trail_entries, list):
+            raise ValueError("review_trail must be a list")
+        trail_check = cls.verify_evidence_review_trail(trail_entries)
+        if not trail_check["valid"]:
+            raise ValueError(
+                f"invalid evidence review trail at index {trail_check['failure_index']}: "
+                f"{trail_check['failure_reason']}"
+            )
+        reviews_by_evidence = {}
+        for entry in trail_entries:
+            reviews_by_evidence.setdefault(entry["evidence_id"], []).append({
+                "review_id": entry["review_id"],
+                "review_status": entry["review_status"],
+                "reviewed_at": entry["reviewed_at"],
+                "reviewer_id": entry["reviewer_id"],
+                "entry_hash": entry["entry_hash"],
+            })
+
+        traceable_claims = []
+        referenced_evidence_ids = set()
+        for claim_id in sorted(claim_by_id):
+            claim = claim_by_id[claim_id]
+            claim_observations = sorted(
+                observations_by_claim[claim_id],
+                key=lambda item: item["observation_id"],
+            )
+            evidence_ids = set()
+            observation_paths = []
+            for observation in claim_observations:
+                matched = observation.get("matched_evidence_ids", [])
+                unknown = observation.get("unknown_evidence_ids", [])
+                if not isinstance(matched, list) or not isinstance(unknown, list):
+                    raise ValueError("observation evidence references must be lists")
+                evidence_ids.update(matched)
+                evidence_ids.update(unknown)
+                observation_paths.append({
+                    "observation_id": observation["observation_id"],
+                    "position": observation.get("position"),
+                    "matched_evidence_ids": sorted(set(matched)),
+                    "unknown_evidence_ids": sorted(set(unknown)),
+                })
+
+            evidence_paths = []
+            unknown_ids = []
+            for evidence_id in sorted(evidence_ids):
+                if not isinstance(evidence_id, str) or not evidence_id.strip():
+                    raise ValueError("observation evidence IDs must be non-empty strings")
+                referenced_evidence_ids.add(evidence_id)
+                catalog_item = evidence_by_id.get(evidence_id)
+                if catalog_item is None:
+                    unknown_ids.append(evidence_id)
+                evidence_paths.append({
+                    "evidence_id": evidence_id,
+                    "catalog_match": catalog_item is not None,
+                    "evidence_status": catalog_item.get("status") if catalog_item else None,
+                    "source_uri": catalog_item.get("source_uri") if catalog_item else None,
+                    "review_records": sorted(
+                        reviews_by_evidence.get(evidence_id, []),
+                        key=lambda item: (item["reviewed_at"], item["review_id"]),
+                    ),
+                    "review_record_count": len(reviews_by_evidence.get(evidence_id, [])),
+                })
+
+            if unknown_ids:
+                trace_status = "UNKNOWN_EVIDENCE_REFERENCES_PRESENT"
+            elif evidence_paths and all(item["review_record_count"] > 0 for item in evidence_paths):
+                trace_status = "REFERENCE_PATH_WITH_REVIEW_RECORDS"
+            elif evidence_paths:
+                trace_status = "REFERENCE_PATH_WITHOUT_COMPLETE_REVIEW_RECORDS"
+            else:
+                trace_status = "NO_EVIDENCE_REFERENCE_PATH"
+            traceable_claims.append({
+                "claim_id": claim_id,
+                "proposition": claim.get("proposition"),
+                "consensus_status": claim.get("consensus_status"),
+                "truth_determined": False,
+                "trace_status": trace_status,
+                "observation_paths": observation_paths,
+                "evidence_paths": evidence_paths,
+                "unknown_evidence_ids": unknown_ids,
+            })
+
+        review_only_ids = sorted(set(reviews_by_evidence) - referenced_evidence_ids)
+        payload = {
+            "schema": "nebula.mintra_claim_traceability/1",
+            "agent": "MINTRA",
+            "claim_count": len(traceable_claims),
+            "observation_count": len(observations),
+            "catalog_evidence_count": len(evidence_by_id),
+            "review_trail_entry_count": len(trail_entries),
+            "claims": traceable_claims,
+            "review_records_without_claim_reference": [
+                {"evidence_id": evidence_id,
+                 "review_ids": sorted(item["review_id"] for item in reviews_by_evidence[evidence_id])}
+                for evidence_id in review_only_ids
+            ],
+            "review_trail_verification": trail_check,
+            "limitations": [
+                "Traceability records identifier paths only; they do not establish source authenticity or logical support.",
+                "A review record is a supplied audit entry, not independently authenticated reviewer activity.",
+                "Hash-chain validity does not prove that an unanchored historical trail was never replaced.",
+                "No source URI is fetched and no truth, confidence, or evidence-quality score is inferred.",
+                "The operation is deterministic and in-memory; no persistence, provider, network, or external action is used.",
+            ],
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "snapshots_written": False,
+        }
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        return {
+            **payload,
+            "traceability_id": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "traceability_id_semantics": "DETERMINISTIC_CONTENT_IDENTIFIER_NOT_AUTHENTICITY_PROOF",
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
