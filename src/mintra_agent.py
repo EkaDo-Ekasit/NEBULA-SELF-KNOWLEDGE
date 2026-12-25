@@ -534,6 +534,58 @@ class MINTRAAgent:
                 "truth_determined": False,
             })
 
+        # Audit how catalog evidence is referenced across claims. This is a
+        # traceability check only; it does not assess source authenticity or support.
+        claims_by_evidence = {evidence_id: set() for evidence_id in evidence_by_id}
+        positions_by_evidence = {evidence_id: set() for evidence_id in evidence_by_id}
+        unknown_reference_ids = set()
+        for observation in normalized:
+            unknown_reference_ids.update(observation["unknown_evidence_ids"])
+            for evidence_id in observation["matched_evidence_ids"]:
+                claims_by_evidence[evidence_id].add(observation["claim_id"])
+                positions_by_evidence[evidence_id].add(observation["position"])
+
+        evidence_usage = [
+            {
+                "evidence_id": evidence_id,
+                "status": evidence_by_id[evidence_id].status,
+                "source_uri_present": bool(evidence_by_id[evidence_id].source_uri),
+                "referenced_by_claim_ids": sorted(claims_by_evidence[evidence_id]),
+                "observed_positions": sorted(positions_by_evidence[evidence_id]),
+            }
+            for evidence_id in sorted(evidence_by_id)
+        ]
+        unused_evidence_ids = sorted(
+            evidence_id for evidence_id, claim_ids in claims_by_evidence.items()
+            if not claim_ids
+        )
+        reused_evidence_ids = sorted(
+            evidence_id for evidence_id, claim_ids in claims_by_evidence.items()
+            if len(claim_ids) > 1
+        )
+        evidence_coverage = {
+            "catalog_evidence_count": len(evidence_by_id),
+            "referenced_evidence_count": len(evidence_by_id) - len(unused_evidence_ids),
+            "unused_evidence_ids": unused_evidence_ids,
+            "unknown_reference_ids": sorted(unknown_reference_ids),
+            "evidence_without_source_uri_ids": sorted(
+                evidence_id for evidence_id, item in evidence_by_id.items()
+                if not item.source_uri
+            ),
+            "evidence_reused_across_claims": [
+                {
+                    "evidence_id": evidence_id,
+                    "claim_ids": sorted(claims_by_evidence[evidence_id]),
+                }
+                for evidence_id in reused_evidence_ids
+            ],
+            "evidence_usage": evidence_usage,
+            "interpretation": (
+                "Coverage describes reference usage only. Unused evidence may be relevant, "
+                "and reused evidence may be legitimate; neither condition decides claim truth."
+            ),
+        }
+
         payload = {
             "schema": "nebula.mintra_evidence_consensus/1",
             "agent": "MINTRA",
@@ -541,6 +593,7 @@ class MINTRAAgent:
             "claim_count": len(claims),
             "observations": normalized,
             "claims": claims,
+            "evidence_coverage": evidence_coverage,
             "evidence_catalog": [
                 {
                     "evidence_id": evidence_id,
@@ -554,6 +607,7 @@ class MINTRAAgent:
                 "A matching evidence ID confirms reference membership only; source authenticity and claim support are not verified.",
                 "Evidence statuses are preserved as supplied and are not weighted or converted into confidence scores.",
                 "Unknown evidence IDs are retained and excluded from directional evidence groups.",
+                "Coverage findings describe reference traceability, not source quality or claim correctness.",
                 "No model provider, network, filesystem, persistence, or external action is invoked.",
             ],
             "execution_enabled": False,
