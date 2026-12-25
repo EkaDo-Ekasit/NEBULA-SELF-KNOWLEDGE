@@ -27,6 +27,7 @@ from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
 from src.mintra_migration_circuit import MintraMigrationCircuit
 from src.mintra_microphone_circuit import MintraMicrophoneCircuit
 from src.mintra_image_editing_circuit import MintraImageEditingCircuit
+from src.mintra_file_data_management import MintraFileDataManagementCircuit
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,7 @@ class MintraCircuitHubResult:
     device_file_access_circuit_connected: bool
     microphone_circuit_connected: bool
     image_editing_circuit_connected: bool
+    file_data_management_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -82,6 +84,7 @@ class MintraCircuitHub:
         migration: MintraMigrationCircuit | None = None,
         microphone: MintraMicrophoneCircuit | None = None,
         image_editing: MintraImageEditingCircuit | None = None,
+        file_data_management: MintraFileDataManagementCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -103,6 +106,7 @@ class MintraCircuitHub:
             "MIGRATION": (migration, MintraMigrationCircuit),
             "MICROPHONE": (microphone, MintraMicrophoneCircuit),
             "IMAGE_EDITING": (image_editing, MintraImageEditingCircuit),
+            "FILE_DATA_MANAGEMENT": (file_data_management, MintraFileDataManagementCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -131,6 +135,10 @@ class MintraCircuitHub:
         self.migration_circuit = migration
         self.microphone_circuit = microphone
         self.image_editing_circuit = image_editing
+        if file_data_management is not None:
+            if device_files is None or file_data_management.device_file_access is not device_files:
+                raise ValueError("file data management must wrap the exact shared device-file access circuit")
+        self.file_data_management_circuit = file_data_management
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -153,6 +161,7 @@ class MintraCircuitHub:
             ("MIGRATION", self.migration_circuit),
             ("MICROPHONE", self.microphone_circuit),
             ("IMAGE_EDITING", self.image_editing_circuit),
+            ("FILE_DATA_MANAGEMENT", self.file_data_management_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -175,6 +184,7 @@ class MintraCircuitHub:
             device_file_access_circuit_connected=self.device_file_access_circuit is not None,
             microphone_circuit_connected=self.microphone_circuit is not None,
             image_editing_circuit_connected=self.image_editing_circuit is not None,
+            file_data_management_circuit_connected=self.file_data_management_circuit is not None,
         )
 
     def start_call(self, **authorization_and_call_options: Any):
@@ -236,6 +246,38 @@ class MintraCircuitHub:
         if self.image_editing_circuit is None:
             raise RuntimeError("MINTRA image-editing circuit is not configured")
         return self.image_editing_circuit.inspect()
+
+    def list_managed_files(self, **authorization_and_scope_options: Any):
+        """List files through the existing OS-permission-checked provider circuit."""
+        if self.file_data_management_circuit is None:
+            raise RuntimeError("MINTRA file data management circuit is not configured")
+        return self.file_data_management_circuit.list_files(**authorization_and_scope_options)
+
+    def index_managed_file(self, **authorization_and_file_options: Any):
+        """Append metadata and SHA-256 to the in-memory catalog; never retain content."""
+        if self.file_data_management_circuit is None:
+            raise RuntimeError("MINTRA file data management circuit is not configured")
+        return self.file_data_management_circuit.index_file(**authorization_and_file_options)
+
+    def search_managed_files(self, query: str):
+        if self.file_data_management_circuit is None:
+            raise RuntimeError("MINTRA file data management circuit is not configured")
+        return self.file_data_management_circuit.search(query)
+
+    def find_duplicate_managed_files(self):
+        if self.file_data_management_circuit is None:
+            raise RuntimeError("MINTRA file data management circuit is not configured")
+        return self.file_data_management_circuit.find_duplicates()
+
+    def verify_managed_file(self, **authorization_and_integrity_options: Any):
+        if self.file_data_management_circuit is None:
+            raise RuntimeError("MINTRA file data management circuit is not configured")
+        return self.file_data_management_circuit.verify_file(**authorization_and_integrity_options)
+
+    def inspect_file_data_management(self):
+        if self.file_data_management_circuit is None:
+            raise RuntimeError("MINTRA file data management circuit is not configured")
+        return self.file_data_management_circuit.inspect()
 
     def analyze_frame(self, image_bytes: bytes, **consent_and_camera_options: Any):
         """Pass one supplied still image to the existing consent-gated camera circuit."""
