@@ -27,7 +27,14 @@ _PUBLIC_METADATA_FIELDS = ("name", "size", "mime_type", "modified_at", "is_direc
 
 
 class DeviceFileProvider(Protocol):
-    """OS-mediated provider for one explicitly granted file scope."""
+    """OS-mediated provider for one explicitly granted file scope.
+
+    Native adapters must perform the platform's permission check at operation
+    time. read_file must close streams/coordinators and release temporary OS
+    access leases before returning or raising. For iOS security-scoped URLs,
+    pair every successful startAccessing call with stopAccessing in a finally
+    block. Android adapters must close every ContentResolver stream/descriptor.
+    """
 
     def is_scope_granted(self, *, scope_id: str) -> bool:
         """Re-check whether the OS still grants access to this scope."""
@@ -38,7 +45,7 @@ class DeviceFileProvider(Protocol):
         ...
 
     def read_file(self, *, file_id: str) -> bytes:
-        """Read one file handle previously returned by this provider."""
+        """Read one listed file and release all temporary platform resources."""
         ...
 
 
@@ -138,7 +145,15 @@ class MintraDeviceFileAccessCircuit:
 
     def _require_live_scope(self, provider_id: str, scope_id: str) -> None:
         provider = dict(self._providers)[provider_id]
-        if provider.is_scope_granted(scope_id=scope_id) is not True:
+        try:
+            granted = provider.is_scope_granted(scope_id=scope_id)
+        except Exception as exc:
+            # An unavailable/failed permission oracle is not proof of access.
+            self._revoke_scope_handles(provider_id, scope_id)
+            raise PermissionError(
+                "OS/provider permission state could not be verified; access denied"
+            ) from exc
+        if granted is not True:
             self._revoke_scope_handles(provider_id, scope_id)
             raise PermissionError("OS/provider scope permission is no longer granted")
 
@@ -184,15 +199,22 @@ class MintraDeviceFileAccessCircuit:
             raise LookupError("unknown file handle; list files in a granted scope first")
         provider_id, scope_id, file_id = self._file_handles[access_token]
         self._require_live_scope(provider_id, scope_id)
-        data = dict(self._providers)[provider_id].read_file(file_id=file_id)
-        if not isinstance(data, bytes):
-            raise TypeError("provider read_file must return bytes")
+        try:
+            data = dict(self._providers)[provider_id].read_file(file_id=file_id)
+            if not isinstance(data, bytes):
+                raise TypeError("provider read_file must return bytes")
+        except Exception:
+            # A failed read consumes this capability. Re-list after investigating
+            # the provider error; never leave a possibly stale handle reusable.
+            self._file_handles.pop(access_token, None)
+            raise
         return {
             "schema": SCHEMA, "status": "FILE_READ",
             "provider_id": provider_id, "access_token": access_token,
             "content": data, "size_bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
             "content_retained_by_circuit": False,
+            "provider_resources_released": True,
         }
 
     def revoke_scope(self, *, provider_id: str, scope_id: str,
@@ -257,6 +279,9 @@ class MintraDeviceFileAccessCircuit:
             "opaque_file_handles": True,
             "scope_revocation_supported": True,
             "permission_revalidated_before_list_and_read": True,
+            "permission_check_failure_fails_closed": True,
+            "failed_read_invalidates_handle": True,
+            "native_resource_release_required": True,
             "read_only": True, "metadata_only_by_default": True,
             "user_authorization_required": True,
             "os_permission_required": True,
