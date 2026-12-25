@@ -2100,6 +2100,74 @@ class MINTRAAgent:
             ],
         }
 
+    @staticmethod
+    def build_recovery_proposal(execution_ledger, *, action_id, request_sha256,
+                                evidence_content, evidence_source_uri, target_state,
+                                evidence_observed_at, operator_id, recorded_at) -> dict:
+        """Hash supplied evidence bytes and append a non-executable recovery proposal.
+
+        This does not fetch or authenticate the source. A digest proves byte
+        identity only; the operator's target-state assessment remains a claim.
+        """
+        record = getattr(execution_ledger, "record_recovery_proposal", None)
+        if not callable(record):
+            raise ValueError("execution_ledger does not support durable recovery proposals")
+        if not isinstance(evidence_content, (str, bytes)) or not evidence_content:
+            raise ValueError("evidence_content must be non-empty text or bytes")
+        raw = evidence_content.encode("utf-8") if isinstance(evidence_content, str) else evidence_content
+        if len(raw) > 5 * 1024 * 1024:
+            raise ValueError("evidence_content exceeds the 5 MiB review limit")
+        if target_state != "NO_REMOTE_EFFECT_OBSERVED":
+            raise ValueError("recovery proposal requires NO_REMOTE_EFFECT_OBSERVED")
+        if (not isinstance(evidence_source_uri, str) or len(evidence_source_uri) > 2048
+                or not evidence_source_uri.startswith(("https://", "http://"))):
+            raise ValueError("evidence_source_uri must be an HTTP(S) source URI")
+        if (not isinstance(request_sha256, str) or len(request_sha256) != 64
+                or any(ch not in "0123456789abcdef" for ch in request_sha256)):
+            raise ValueError("request_sha256 must be a lowercase SHA-256 digest")
+        for name, value in (("evidence_observed_at", evidence_observed_at),
+                            ("recorded_at", recorded_at)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(name + " must be an ISO-8601 timestamp")
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError(name + " must include a timezone offset")
+        evidence_digest = hashlib.sha256(raw).hexdigest()
+        persisted = record(
+            action_id=action_id, request_sha256=request_sha256,
+            operator_id=operator_id, evidence_content_sha256=evidence_digest,
+            evidence_source_uri=evidence_source_uri, target_state=target_state,
+            evidence_observed_at=evidence_observed_at, recorded_at=recorded_at,
+        )
+        return {
+            "schema": "nebula.mintra_recovery_proposal/1",
+            "action_id": action_id,
+            "request_sha256": request_sha256,
+            "evidence_content_sha256": evidence_digest,
+            "evidence_source_uri": evidence_source_uri,
+            "target_state": target_state,
+            "evidence_observed_at": evidence_observed_at,
+            "proposal_id": persisted["proposal_id"],
+            "proposal_status": "PROPOSED",
+            "persisted": persisted["persisted"],
+            "owner_approval_required": True,
+            "approval_must_bind_request_sha256": request_sha256,
+            "retry_authorized": False,
+            "execution_enabled": False,
+            "source_fetched": False,
+            "source_authenticity_verified": False,
+            "source_truth_verified": False,
+            "evidence_bytes_hashed": True,
+            "evidence_content_retained": False,
+            "limitations": [
+                "The evidence URI is a supplied reference; MINTRA did not fetch or authenticate it.",
+                "The digest identifies the supplied bytes and does not prove authorship, completeness, or truth.",
+                "NO_REMOTE_EFFECT_OBSERVED is an operator assessment, not an independently verified provider state.",
+                "This proposal does not approve, retry, dispatch, or execute the original action.",
+                "A separately authenticated owner must approve the exact request digest before any independently implemented recovery path.",
+            ],
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
