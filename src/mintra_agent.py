@@ -399,6 +399,176 @@ class MINTRAAgent:
             ],
         }
 
+    def build_evidence_consensus(
+        self,
+        observations: list[dict],
+        evidence_items: Sequence[EvidenceItem],
+    ) -> dict:
+        """Reconcile structured claim directions without deciding which claim is true.
+
+        Each observation requires observation_id, claim_id, proposition, position
+        (SUPPORTS, CONTRADICTS, or MENTIONS), and evidence_ids. Only evidence IDs
+        present in evidence_items can contribute to a directional grouping.
+        This is reference reconciliation, not source verification or fact-checking.
+        """
+        if not isinstance(observations, list) or any(
+            not isinstance(item, dict) for item in observations
+        ):
+            raise ValueError("observations must be a list of objects")
+        if not isinstance(evidence_items, (list, tuple)) or any(
+            not isinstance(item, EvidenceItem) for item in evidence_items
+        ):
+            raise ValueError("evidence_items must contain EvidenceItem instances")
+
+        evidence_by_id = {}
+        for item in evidence_items:
+            if item.evidence_id in evidence_by_id:
+                raise ValueError(f"duplicate evidence_id: {item.evidence_id}")
+            evidence_by_id[item.evidence_id] = item
+
+        accepted_positions = {"SUPPORTS", "CONTRADICTS", "MENTIONS"}
+        normalized = []
+        observation_ids = set()
+        propositions_by_claim = {}
+
+        for item in observations:
+            observation_id = item.get("observation_id")
+            claim_id = item.get("claim_id")
+            proposition = item.get("proposition")
+            position = item.get("position")
+            evidence_ids = item.get("evidence_ids")
+            if not isinstance(observation_id, str) or not observation_id.strip():
+                raise ValueError("each observation requires a non-empty observation_id")
+            if observation_id in observation_ids:
+                raise ValueError(f"duplicate observation_id: {observation_id}")
+            observation_ids.add(observation_id)
+            if not isinstance(claim_id, str) or not claim_id.strip():
+                raise ValueError("each observation requires a non-empty claim_id")
+            if not isinstance(proposition, str) or not proposition.strip():
+                raise ValueError("each observation requires a non-empty proposition")
+            if position not in accepted_positions:
+                raise ValueError(f"unsupported observation position: {position}")
+            if not isinstance(evidence_ids, (list, tuple)) or any(
+                not isinstance(ref, str) or not ref.strip() for ref in evidence_ids
+            ):
+                raise ValueError("evidence_ids must be a list or tuple of non-empty strings")
+            if len(set(evidence_ids)) != len(evidence_ids):
+                raise ValueError("evidence_ids must not contain duplicates")
+
+            clean_proposition = proposition.strip()
+            prior_proposition = propositions_by_claim.setdefault(claim_id, clean_proposition)
+            if prior_proposition != clean_proposition:
+                raise ValueError(
+                    f"claim_id {claim_id} is associated with multiple propositions"
+                )
+
+            known_ids = sorted(ref for ref in evidence_ids if ref in evidence_by_id)
+            unknown_ids = sorted(ref for ref in evidence_ids if ref not in evidence_by_id)
+            normalized.append({
+                "observation_id": observation_id,
+                "claim_id": claim_id,
+                "proposition": clean_proposition,
+                "position": position,
+                "evidence_ids": sorted(evidence_ids),
+                "matched_evidence_ids": known_ids,
+                "unknown_evidence_ids": unknown_ids,
+                "observation_status": (
+                    "EVIDENCE_REFERENCES_MATCHED" if known_ids
+                    else "NO_MATCHING_EVIDENCE_REFERENCE"
+                ),
+            })
+
+        normalized.sort(key=lambda item: item["observation_id"])
+        grouped = {}
+        for item in normalized:
+            group = grouped.setdefault(item["claim_id"], {
+                "claim_id": item["claim_id"],
+                "proposition": item["proposition"],
+                "supporting_observations": [],
+                "contradicting_observations": [],
+                "neutral_observations": [],
+                "unmatched_observations": [],
+                "supporting_evidence_ids": set(),
+                "contradicting_evidence_ids": set(),
+                "neutral_evidence_ids": set(),
+                "unknown_evidence_ids": set(),
+            })
+            group["unknown_evidence_ids"].update(item["unknown_evidence_ids"])
+            if not item["matched_evidence_ids"]:
+                group["unmatched_observations"].append(item["observation_id"])
+            elif item["position"] == "SUPPORTS":
+                group["supporting_observations"].append(item["observation_id"])
+                group["supporting_evidence_ids"].update(item["matched_evidence_ids"])
+            elif item["position"] == "CONTRADICTS":
+                group["contradicting_observations"].append(item["observation_id"])
+                group["contradicting_evidence_ids"].update(item["matched_evidence_ids"])
+            else:
+                group["neutral_observations"].append(item["observation_id"])
+                group["neutral_evidence_ids"].update(item["matched_evidence_ids"])
+
+        claims = []
+        for claim_id in sorted(grouped):
+            group = grouped[claim_id]
+            supports = sorted(group["supporting_evidence_ids"])
+            contradicts = sorted(group["contradicting_evidence_ids"])
+            if supports and contradicts:
+                status = "CONFLICTING_EVIDENCE_DIRECTIONS"
+            elif supports:
+                status = "SUPPORTING_EVIDENCE_ONLY"
+            elif contradicts:
+                status = "CONTRADICTING_EVIDENCE_ONLY"
+            else:
+                status = "NO_DIRECTIONAL_EVIDENCE"
+            claims.append({
+                "claim_id": claim_id,
+                "proposition": group["proposition"],
+                "consensus_status": status,
+                "supporting_observation_ids": sorted(group["supporting_observations"]),
+                "contradicting_observation_ids": sorted(group["contradicting_observations"]),
+                "neutral_observation_ids": sorted(group["neutral_observations"]),
+                "unmatched_observation_ids": sorted(group["unmatched_observations"]),
+                "supporting_evidence_ids": supports,
+                "contradicting_evidence_ids": contradicts,
+                "neutral_evidence_ids": sorted(group["neutral_evidence_ids"]),
+                "unknown_evidence_ids": sorted(group["unknown_evidence_ids"]),
+                "truth_determined": False,
+            })
+
+        payload = {
+            "schema": "nebula.mintra_evidence_consensus/1",
+            "agent": "MINTRA",
+            "observation_count": len(normalized),
+            "claim_count": len(claims),
+            "observations": normalized,
+            "claims": claims,
+            "evidence_catalog": [
+                {
+                    "evidence_id": evidence_id,
+                    "status": evidence_by_id[evidence_id].status,
+                    "source_uri": evidence_by_id[evidence_id].source_uri,
+                }
+                for evidence_id in sorted(evidence_by_id)
+            ],
+            "limitations": [
+                "Consensus status describes directions in supplied observations; it does not determine whether a proposition is true.",
+                "A matching evidence ID confirms reference membership only; source authenticity and claim support are not verified.",
+                "Evidence statuses are preserved as supplied and are not weighted or converted into confidence scores.",
+                "Unknown evidence IDs are retained and excluded from directional evidence groups.",
+                "No model provider, network, filesystem, persistence, or external action is invoked.",
+            ],
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "snapshots_written": False,
+        }
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return {
+            **payload,
+            "consensus_id": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "consensus_id_semantics": "DETERMINISTIC_CONTENT_IDENTIFIER_NOT_AUTHENTICITY_PROOF",
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
