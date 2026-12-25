@@ -177,3 +177,9 @@ class MintraCircuitHub:
         if self.cellular_respiration_knowledge is None:
             raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
         return self.cellular_respiration_knowledge.ask(question, topic_ids=topic_ids)
+
+    def cellular_respiration_energy_balance(self):
+        """Return qualified ATP bookkeeping for complete aerobic glucose oxidation."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.energy_balance_per_glucose()
