@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from src.mintra_learning import SqliteLearningLedger
+from src.mintra_agent import MINTRAAgent
 
 
 class SqliteLearningLedgerTests(unittest.TestCase):
@@ -63,6 +64,22 @@ class SqliteLearningLedgerTests(unittest.TestCase):
                 db.execute("UPDATE mintra_reviewed_experience_events SET payload_json='{}'")
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("DELETE FROM mintra_reviewed_experience_events")
+
+    def test_mintra_agent_uses_only_an_explicitly_injected_ledger(self):
+        agent = MINTRAAgent(learning_ledger=self.ledger)
+        result = agent.record_learning_feedback(
+            pattern_key="agent-pattern", assessment_id=self.assessment,
+            outcome="CONFIRMED_USEFUL", evidence_ids=["agent-evidence"],
+            reviewer_id="reviewer-fixture",
+            recorded_at="2026-12-25T05:00:00+07:00",
+        )
+        self.assertEqual(result["status"], "RECORDED")
+        self.assertEqual(agent.propose_learning_from_experience()["experience_count"], 1)
+
+    def test_agent_without_ledger_cannot_claim_learning(self):
+        agent = MINTRAAgent()
+        with self.assertRaises(RuntimeError):
+            agent.propose_learning_from_experience()
 
     def test_invalid_feedback_is_rejected(self):
         with self.assertRaises(ValueError):
