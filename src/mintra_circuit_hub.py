@@ -19,6 +19,7 @@ from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 from src.mintra_currency_knowledge import MintraCurrencyKnowledge
 from src.mintra_programming_language_knowledge import MintraProgrammingLanguageKnowledge
+from src.mintra_lsrw_knowledge import MintraLSRWKnowledge
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class MintraCircuitHubResult:
     cellular_respiration_knowledge_connected: bool
     currency_knowledge_connected: bool
     programming_language_knowledge_connected: bool
+    lsrw_knowledge_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -59,6 +61,7 @@ class MintraCircuitHub:
         cellular_respiration: MintraCellularRespirationKnowledge | None = None,
         currency: MintraCurrencyKnowledge | None = None,
         programming_languages: MintraProgrammingLanguageKnowledge | None = None,
+        lsrw: MintraLSRWKnowledge | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -72,6 +75,7 @@ class MintraCircuitHub:
             "CELLULAR_RESPIRATION": (cellular_respiration, MintraCellularRespirationKnowledge),
             "CURRENCY": (currency, MintraCurrencyKnowledge),
             "PROGRAMMING_LANGUAGES": (programming_languages, MintraProgrammingLanguageKnowledge),
+            "LSRW": (lsrw, MintraLSRWKnowledge),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -91,6 +95,7 @@ class MintraCircuitHub:
         self.cellular_respiration_knowledge = cellular_respiration
         self.currency_knowledge = currency
         self.programming_language_knowledge = programming_languages
+        self.lsrw_knowledge = lsrw
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -105,6 +110,7 @@ class MintraCircuitHub:
             ("CELLULAR_RESPIRATION", self.cellular_respiration_knowledge),
             ("CURRENCY", self.currency_knowledge),
             ("PROGRAMMING_LANGUAGES", self.programming_language_knowledge),
+            ("LSRW", self.lsrw_knowledge),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -120,6 +126,7 @@ class MintraCircuitHub:
             cellular_respiration_knowledge_connected=self.cellular_respiration_knowledge is not None,
             currency_knowledge_connected=self.currency_knowledge is not None,
             programming_language_knowledge_connected=self.programming_language_knowledge is not None,
+            lsrw_knowledge_connected=self.lsrw_knowledge is not None,
         )
 
     def search(self, query: str, **authorization_and_query_options: Any):
@@ -313,3 +320,44 @@ class MintraCircuitHub:
         if self.programming_language_knowledge is None:
             raise RuntimeError("MINTRA programming-language knowledge is not configured")
         return self.programming_language_knowledge.ask(question, topic_ids=topic_ids)
+
+
+    def lsrw_skills(self):
+        """List listening, speaking, reading and writing skill profiles."""
+        if self.lsrw_knowledge is None:
+            raise RuntimeError("MINTRA LSRW knowledge is not configured")
+        return self.lsrw_knowledge.list_skills()
+
+    def lsrw_skill(self, skill_id: str):
+        """Retrieve one receptive or productive language-skill profile."""
+        if self.lsrw_knowledge is None:
+            raise RuntimeError("MINTRA LSRW knowledge is not configured")
+        return self.lsrw_knowledge.get_skill(skill_id)
+
+    def lsrw_topics(self):
+        """List cross-skill literacy and communication topics."""
+        if self.lsrw_knowledge is None:
+            raise RuntimeError("MINTRA LSRW knowledge is not configured")
+        return self.lsrw_knowledge.list_topics()
+
+    def search_lsrw(self, query: str):
+        """Search the local LSRW knowledge catalog."""
+        if self.lsrw_knowledge is None:
+            raise RuntimeError("MINTRA LSRW knowledge is not configured")
+        return self.lsrw_knowledge.search(query)
+
+    def prepare_lsrw_request(self, question: str, *, skill_ids=None, topic_ids=None):
+        """Prepare source-labelled LSRW context for the existing MINTRAAgent."""
+        if self.lsrw_knowledge is None:
+            raise RuntimeError("MINTRA LSRW knowledge is not configured")
+        return self.lsrw_knowledge.prepare_agent_request(
+            question, skill_ids=skill_ids, topic_ids=topic_ids
+        )
+
+    def ask_lsrw(self, question: str, *, skill_ids=None, topic_ids=None):
+        """Route an LSRW question through the existing shared MINTRAAgent."""
+        if self.lsrw_knowledge is None:
+            raise RuntimeError("MINTRA LSRW knowledge is not configured")
+        return self.lsrw_knowledge.ask(
+            question, skill_ids=skill_ids, topic_ids=topic_ids
+        )
