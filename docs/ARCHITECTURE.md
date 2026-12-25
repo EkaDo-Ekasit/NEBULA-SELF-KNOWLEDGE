@@ -202,3 +202,15 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - The registry is supplied by the caller and is not a live service inventory or independent permission audit.
 - Results remain in memory. No adapter invocation, network request, remote write, message send, financial transaction, deployment, or durable audit persistence occurs.
 - Hash chaining is not reviewer authentication or external anchoring; a trusted external anchor and durable append-only store remain future integrations.
+
+
+## MINTRA injected execution gateway
+
+- `MintraActionAdapter` defines a host-injected runtime contract: side-effect-free `inspect()` and single-call `execute(action_request=...)`.
+- `MINTRAAgent.execute_registered_action()` intersects configured registry permissions with live adapter identity, connection, permission, and supported-action declarations.
+- The existing external-action authority gate runs before dispatch. Only the two explicit ALLOW decisions reach the adapter; financial, communication, deployment, irreversible-delete, security, high-impact, and non-reversible actions still require exact-request approval.
+- The gateway never retries automatically. It records a pre-dispatch decision and a post-dispatch outcome event in the existing action audit chain. Only a digest and bounded status metadata are stored, not raw adapter output.
+- Adapter exceptions and reported failures are marked as possible partial effects; callers must reconcile the target service before retrying.
+- No concrete Gmail, Slack, GitHub, payment, or other provider adapter, credentials, tokens, or live connections are bundled. Host applications must inject separately authorized adapter implementations.
+- The adapter registry and live capability response are still declarations from the adapter boundary, not independent provider attestation.
+- Audit output remains in-memory; durable append-only persistence and external anchoring are not implemented.
