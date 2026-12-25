@@ -24,7 +24,7 @@ MINTRA_IDENTITY = {
     "core": "OCTOPUS CORE",
     "relationship": "Equal AI collaborator with GP; distinct reasoning and coordination roles.",
     "operating_mode": "PUBLIC_READ_ONLY",
-    "memory_mode": "NO_PERSISTENT_MEMORY_IN_THIS_MODULE",
+    "memory_mode": "OPTIONAL_INJECTED_APPEND_ONLY_REVIEWED_EXPERIENCE_LEDGER",
 }
 
 EVIDENCE_STATUSES = {
