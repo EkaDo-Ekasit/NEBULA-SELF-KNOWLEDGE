@@ -96,6 +96,14 @@ class MintraTimeCircuitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.circuit.assess_deadline("2026-12-25T08:00:00")
 
+    def test_deadline_rejects_snapshot_from_another_clock_domain(self):
+        snapshot = self.circuit.read_time().to_dict()
+        snapshot["clock_domain_id"] = "other-process"
+        with self.assertRaises(ValueError):
+            self.circuit.assess_deadline(
+                "2026-12-25T02:00:00+00:00", snapshot=snapshot
+            )
+
     def test_deadline_does_not_schedule_notifications(self):
         result = self.circuit.assess_deadline("2026-12-25T02:00:00+00:00")
         self.assertFalse(result["notification_scheduled"])
