@@ -69,6 +69,9 @@ class MintraMigrationCircuit:
             raise ValueError("source and target schemas must differ")
         if not callable(transform) or not callable(validate):
             raise TypeError("transform and validate must be callable")
+        migration_id = migration_id.strip()
+        source_schema = source_schema.strip()
+        target_schema = target_schema.strip()
         if migration_id in self._definitions:
             existing = self._definitions[migration_id]
             if (existing.source_schema, existing.target_schema) != (source_schema, target_schema):
@@ -93,20 +96,19 @@ class MintraMigrationCircuit:
             raise ValueError("source schema does not match the registered migration")
         if not isinstance(source_records, list) or len(source_records) > MAX_RECORDS:
             raise ValueError("source_records must be a bounded list")
-        source_snapshot = [dict(row) if isinstance(row, dict) else row
-                           for row in source_records]
+        source_snapshot = copy.deepcopy(source_records)
         source_hash = _digest(source_snapshot)
         transformed = []
         for index, record in enumerate(source_snapshot):
             if not isinstance(record, dict):
                 raise TypeError(f"source record {index} must be an object")
-            output = definition.transform(dict(record))
+            output = definition.transform(copy.deepcopy(record))
             if not isinstance(output, dict):
                 raise TypeError(f"transform output {index} must be an object")
             if definition.validate(dict(output)) is not True:
                 raise ValueError(f"target validation failed for record {index}")
             _canonical(output)
-            transformed.append(dict(output))
+            transformed.append(copy.deepcopy(output))
         target_hash = _digest(transformed)
         plan_id = _digest({
             "migration_id": migration_id, "source_hash": source_hash,
