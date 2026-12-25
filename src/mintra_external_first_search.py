@@ -43,6 +43,7 @@ class MintraSearchResult:
     query: str
     search_order: tuple[str, ...]
     external_status: str
+    external_error_type: str | None
     external_results: tuple[dict, ...]
     internal_results: tuple[dict, ...]
     agent_response: object
@@ -223,6 +224,7 @@ class MintraExternalFirstSearchCircuit:
             query=query,
             search_order=tuple(search_order),
             external_status=external_status,
+            external_error_type=external_error_type,
             external_results=external_results,
             internal_results=internal_results,
             agent_response=response,
