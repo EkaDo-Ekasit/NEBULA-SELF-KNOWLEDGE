@@ -444,6 +444,12 @@ class MintraCircuitHub:
             raise RuntimeError("MINTRA device-file-access circuit is not configured")
         return self.device_file_access_circuit.read_file(**authorization_and_file_options)
 
+    def revoke_device_file_scope(self, **authorization_and_scope_options: Any):
+        """Invalidate outstanding file handles after an authorized scope revocation."""
+        if self.device_file_access_circuit is None:
+            raise RuntimeError("MINTRA device-file-access circuit is not configured")
+        return self.device_file_access_circuit.revoke_scope(**authorization_and_scope_options)
+
     def inspect_device_file_access(self):
         """Inspect configured mobile file adapters without probing the device."""
         if self.device_file_access_circuit is None:
