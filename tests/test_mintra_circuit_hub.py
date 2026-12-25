@@ -10,6 +10,7 @@ from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 from src.mintra_currency_knowledge import MintraCurrencyKnowledge
 from src.mintra_programming_language_knowledge import MintraProgrammingLanguageKnowledge
+from src.mintra_lsrw_knowledge import MintraLSRWKnowledge
 from src.mintra_circuit_hub import MintraCircuitHub
 
 
@@ -55,12 +56,13 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
         self.assertFalse(report.currency_knowledge_connected)
         self.assertFalse(report.programming_language_knowledge_connected)
+        self.assertFalse(report.lsrw_knowledge_connected)
         self.assertTrue(report.shared_agent_instance_verified)
         self.assertFalse(report.external_actions_executed)
         self.assertFalse(report.media_captured)
@@ -246,6 +248,32 @@ class MintraCircuitHubTests(unittest.TestCase):
         hub = MintraCircuitHub(self.agent)
         with self.assertRaises(RuntimeError):
             hub.programming_language_topics()
+
+
+    def test_lsrw_knowledge_must_share_same_agent(self):
+        other = MINTRAAgent(FakeProvider())
+        with self.assertRaises(ValueError):
+            MintraCircuitHub(self.agent, lsrw=MintraLSRWKnowledge(other))
+
+    def test_hub_routes_listening_speaking_reading_writing_knowledge(self):
+        knowledge = MintraLSRWKnowledge(self.agent)
+        hub = MintraCircuitHub(self.agent, lsrw=knowledge)
+        report = hub.inspect()
+        self.assertIn("LSRW", report.connected_circuits)
+        self.assertTrue(report.lsrw_knowledge_connected)
+        self.assertEqual(len(hub.lsrw_skills()), 4)
+        self.assertEqual(len(hub.lsrw_topics()), 9)
+        self.assertEqual(hub.lsrw_skill("speaking")["name"], "Speaking")
+        self.assertTrue(hub.search_lsrw("reading inference"))
+        request = hub.prepare_lsrw_request(
+            "Explain reading inference", skill_ids=["READING"], topic_ids=["LSRW_04"]
+        )
+        self.assertTrue(request.evidence)
+
+    def test_lsrw_methods_require_configuration(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.lsrw_skills()
 
 if __name__ == "__main__":
     unittest.main()
