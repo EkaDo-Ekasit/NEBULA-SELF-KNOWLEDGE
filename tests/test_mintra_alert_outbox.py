@@ -90,13 +90,13 @@ class MintraAlertOutboxTests(unittest.TestCase):
                 recorded_at="2026-12-25T01:01:00+00:00", receipt_sha256="a" * 64)
         self.outbox.reserve_dispatch(
             alert_id=alert["alert_id"], recorded_at="2026-12-25T01:01:00+00:00")
+        self.outbox.record_delivery_outcome(
+            alert_id=alert["alert_id"], outcome="FAILED",
+            recorded_at="2026-12-25T01:02:00+00:00", error_type="TimeoutError")
         with self.assertRaises(ValueError):
             self.outbox.record_delivery_outcome(
                 alert_id=alert["alert_id"], outcome="FAILED",
                 recorded_at="2026-12-25T01:02:00+00:00", error_type="TimeoutError")
-        self.outbox.record_delivery_outcome(
-            alert_id=alert["alert_id"], outcome="FAILED",
-            recorded_at="2026-12-25T01:02:00+00:00", error_type="TimeoutError")
         self.assertEqual(self.outbox.get_status(alert["alert_id"])["status"], "FAILED")
 
     def test_events_and_payload_cannot_be_updated_or_deleted(self):
