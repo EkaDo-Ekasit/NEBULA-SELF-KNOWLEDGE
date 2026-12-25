@@ -25,6 +25,7 @@ from src.mintra_background_work import MintraBackgroundWorkCircuit
 from src.mintra_call_recording import MintraCallRecordingCircuit
 from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
 from src.mintra_migration_circuit import MintraMigrationCircuit
+from src.mintra_microphone_circuit import MintraMicrophoneCircuit
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class MintraCircuitHubResult:
     background_work_circuit_connected: bool
     call_recording_circuit_connected: bool
     device_file_access_circuit_connected: bool
+    microphone_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -76,6 +78,7 @@ class MintraCircuitHub:
         call_recording: MintraCallRecordingCircuit | None = None,
         device_files: MintraDeviceFileAccessCircuit | None = None,
         migration: MintraMigrationCircuit | None = None,
+        microphone: MintraMicrophoneCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -95,6 +98,7 @@ class MintraCircuitHub:
             "CALL_RECORDING": (call_recording, MintraCallRecordingCircuit),
             "DEVICE_FILE_ACCESS": (device_files, MintraDeviceFileAccessCircuit),
             "MIGRATION": (migration, MintraMigrationCircuit),
+            "MICROPHONE": (microphone, MintraMicrophoneCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -120,6 +124,7 @@ class MintraCircuitHub:
         self.call_recording_circuit = call_recording
         self.device_file_access_circuit = device_files
         self.migration_circuit = migration
+        self.microphone_circuit = microphone
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -140,6 +145,7 @@ class MintraCircuitHub:
             ("CALL_RECORDING", self.call_recording_circuit),
             ("DEVICE_FILE_ACCESS", self.device_file_access_circuit),
             ("MIGRATION", self.migration_circuit),
+            ("MICROPHONE", self.microphone_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -160,6 +166,7 @@ class MintraCircuitHub:
             background_work_circuit_connected=self.background_work_circuit is not None,
             call_recording_circuit_connected=self.call_recording_circuit is not None,
             device_file_access_circuit_connected=self.device_file_access_circuit is not None,
+            microphone_circuit_connected=self.microphone_circuit is not None,
         )
 
     def start_call(self, **authorization_and_call_options: Any):
@@ -197,6 +204,18 @@ class MintraCircuitHub:
         if self.voice_circuit is None:
             raise RuntimeError("MINTRA voice circuit is not configured")
         return self.voice_circuit.process_audio(audio_bytes, **consent_and_voice_options)
+
+    def capture_microphone_and_process(self, **consent_and_capture_options: Any):
+        """Capture one user-started microphone clip and route it through MINTRA voice."""
+        if self.microphone_circuit is None:
+            raise RuntimeError("MINTRA microphone circuit is not configured")
+        return self.microphone_circuit.capture_and_process(**consent_and_capture_options)
+
+    def inspect_microphone(self):
+        """Inspect microphone wiring without probing hardware or requesting permission."""
+        if self.microphone_circuit is None:
+            raise RuntimeError("MINTRA microphone circuit is not configured")
+        return self.microphone_circuit.inspect()
 
     def analyze_frame(self, image_bytes: bytes, **consent_and_camera_options: Any):
         """Pass one supplied still image to the existing consent-gated camera circuit."""
