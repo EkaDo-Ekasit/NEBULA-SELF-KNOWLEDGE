@@ -97,3 +97,12 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - No merge, deployment, or automatic repository mutation.
 - GitHub Actions runs only the unit-test suite.
 - Code registry, dependency map, capability catalog, and repository inventory are append-only JSONL snapshots.
+
+
+## MINTRA integrated repository review flow
+
+- `MINTRAAgent.run_repository_review()` composes the existing `inspect_repository()` and `build_review_plan()` methods in sequence.
+- The workflow output schema is `nebula.mintra_repository_review/1` and includes both original outputs without replacing their evidence semantics.
+- Workflow ID is a deterministic SHA-256 identifier derived from the intelligence schema, review-plan ID, and source-record count; it is not an authenticity proof.
+- The orchestration remains in-memory and read-only: `provider_invoked=false`, `execution_enabled=false`, `external_actions_executed=false`, and `snapshots_written=false`.
+- Review tasks remain `NOT_EXECUTED` and require owner approval before any separately authorized executor can act.
