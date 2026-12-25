@@ -11,6 +11,7 @@ from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 from src.mintra_currency_knowledge import MintraCurrencyKnowledge
 from src.mintra_programming_language_knowledge import MintraProgrammingLanguageKnowledge
 from src.mintra_lsrw_knowledge import MintraLSRWKnowledge
+from src.mintra_boredom_circuit import MintraBoredomCircuit, assess_boredom
 from src.mintra_circuit_hub import MintraCircuitHub
 
 
@@ -56,7 +57,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
@@ -277,3 +278,73 @@ class MintraCircuitHubTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MintraBoredomCircuitTests(unittest.TestCase):
+    def setUp(self):
+        self.agent = MINTRAAgent(FakeProvider())
+
+    def test_possible_boredom_is_deterministic_and_read_only(self):
+        result = assess_boredom(
+            repetition=1.0, novelty=0.0, progress=0.0, engagement=0.0
+        )
+        self.assertEqual(result["state"], "POSSIBLE_BOREDOM")
+        self.assertEqual(result["boredom_index"], 1.0)
+        self.assertFalse(result["persistent_memory_written"])
+        self.assertFalse(result["learning_applied"])
+        self.assertFalse(result["external_actions_executed"])
+        self.assertFalse(result["activity_changed"])
+        self.assertTrue(result["owner_or_user_choice_required"])
+
+    def test_engaged_state_has_low_index(self):
+        result = assess_boredom(
+            repetition=0.0, novelty=1.0, progress=1.0, engagement=1.0
+        )
+        self.assertEqual(result["state"], "ACTIVE_ENGAGEMENT")
+        self.assertEqual(result["boredom_index"], 0.0)
+
+    def test_invalid_and_non_finite_metrics_are_rejected(self):
+        for value in (-0.1, 1.1, float("nan"), float("inf"), True, "0.5"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    assess_boredom(
+                        repetition=value, novelty=0.5, progress=0.5, engagement=0.5
+                    )
+
+    def test_assessment_is_deterministic(self):
+        args = dict(repetition=0.8, novelty=0.2, progress=0.4, engagement=0.3)
+        self.assertEqual(
+            assess_boredom(**args)["assessment_id"],
+            assess_boredom(**args)["assessment_id"],
+        )
+
+    def test_hub_requires_explicit_boredom_circuit_configuration(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.assess_boredom(
+                repetition=0.8, novelty=0.2, progress=0.4, engagement=0.3
+            )
+
+    def test_hub_connects_boredom_circuit_to_same_agent(self):
+        circuit = MintraBoredomCircuit(self.agent)
+        hub = MintraCircuitHub(self.agent, boredom=circuit)
+        report = hub.inspect()
+        self.assertIn("BOREDOM", report.connected_circuits)
+        self.assertTrue(report.boredom_circuit_connected)
+        result = hub.assess_boredom(
+            repetition=1.0, novelty=0.0, progress=0.0, engagement=0.0
+        )
+        self.assertEqual(result["state"], "POSSIBLE_BOREDOM")
+
+    def test_boredom_circuit_rejects_a_different_agent_instance(self):
+        other = MINTRAAgent(FakeProvider())
+        with self.assertRaises(ValueError):
+            MintraCircuitHub(
+                self.agent, boredom=MintraBoredomCircuit(other)
+            )
+
+    def test_boredom_circuit_rejects_wrong_agent_type(self):
+        with self.assertRaises(TypeError):
+            MintraBoredomCircuit(object())
+
+
