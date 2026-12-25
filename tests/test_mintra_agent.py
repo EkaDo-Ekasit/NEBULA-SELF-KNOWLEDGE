@@ -206,6 +206,57 @@ class MintraAgentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MINTRAAgent().build_evidence_consensus([], evidence)
 
+    def test_evidence_coverage_reports_unused_unknown_and_unlinked_sources(self):
+        evidence = [
+            EvidenceItem("source-a", "SOURCE_VERIFIED", "A", "https://example.org/a"),
+            EvidenceItem("source-b", "SOURCE_UNVERIFIED", "B"),
+            EvidenceItem("source-unused", "NOT_AVAILABLE", "Unused"),
+        ]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "First claim.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a", "unknown-ref"]},
+            {"observation_id": "obs-b", "claim_id": "claim-2",
+             "proposition": "Second claim.", "position": "MENTIONS",
+             "evidence_ids": ["source-a", "source-b"]},
+        ]
+        result = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        coverage = result["evidence_coverage"]
+        self.assertEqual(coverage["catalog_evidence_count"], 3)
+        self.assertEqual(coverage["referenced_evidence_count"], 2)
+        self.assertEqual(coverage["unused_evidence_ids"], ["source-unused"])
+        self.assertEqual(coverage["unknown_reference_ids"], ["unknown-ref"])
+        self.assertEqual(coverage["evidence_without_source_uri_ids"], ["source-b", "source-unused"])
+        self.assertEqual(
+            coverage["evidence_reused_across_claims"],
+            [{"evidence_id": "source-a", "claim_ids": ["claim-1", "claim-2"]}],
+        )
+        self.assertEqual(
+            coverage["evidence_usage"][0]["observed_positions"],
+            ["MENTIONS", "SUPPORTS"],
+        )
+        self.assertFalse(result["execution_enabled"])
+
+    def test_evidence_coverage_is_deterministic_for_reordered_inputs(self):
+        evidence = [
+            EvidenceItem("source-a", "SOURCE_VERIFIED", "A"),
+            EvidenceItem("source-b", "SOURCE_UNVERIFIED", "B"),
+        ]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A claim.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a"]},
+            {"observation_id": "obs-b", "claim_id": "claim-2",
+             "proposition": "Another claim.", "position": "MENTIONS",
+             "evidence_ids": ["source-a"]},
+        ]
+        first = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        second = MINTRAAgent().build_evidence_consensus(
+            list(reversed(observations)), list(reversed(evidence))
+        )
+        self.assertEqual(first["evidence_coverage"], second["evidence_coverage"])
+        self.assertEqual(first["consensus_id"], second["consensus_id"])
+
     def test_empty_message_is_rejected(self):
         with self.assertRaises(ValueError):
             MintraRequest("   ")
