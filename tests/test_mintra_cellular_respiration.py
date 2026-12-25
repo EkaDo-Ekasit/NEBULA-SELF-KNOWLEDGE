@@ -72,7 +72,7 @@ class MintraCellularRespirationTests(unittest.TestCase):
         request = self.knowledge.prepare_agent_request("Explain glycolysis", topic_ids=["CELL_RESP_01"])
         result = self.knowledge.agent.process(request)
         self.assertEqual(result.status, "MODEL_NOT_CONFIGURED")
-        self.assertFalse(result.execution_status != "NO_EXTERNAL_ACTION_EXECUTED")
+        self.assertEqual(result.execution_status, "NO_EXTERNAL_ACTION_EXECUTED")
 
     def test_unknown_topic_and_empty_question_are_rejected(self):
         with self.assertRaises(KeyError):
