@@ -15,6 +15,9 @@ class FakeAgentProvider:
 class FakeFiles:
     def __init__(self):
         self.reads = []
+        self.granted_scopes = {"picked-folder", "another-folder"}
+    def is_scope_granted(self, *, scope_id):
+        return scope_id in self.granted_scopes
     def list_files(self, *, scope_id):
         return [{"file_id": "doc-1", "name": "notes.txt", "size": 4,
                  "content": b"must-not-leak"}]
@@ -129,6 +132,37 @@ class DeviceFileAccessTests(unittest.TestCase):
             self.circuit.revoke_scope(
                 provider_id="android-saf", scope_id="picked-folder"
             )
+
+
+    def test_revoked_os_permission_blocks_read_and_invalidates_handle(self):
+        listing = self.circuit.list_files(
+            provider_id="android-saf", scope_id="picked-folder",
+            user_authorized=True,
+        )
+        token = listing["files"][0]["access_token"]
+        self.provider.granted_scopes.remove("picked-folder")
+        with self.assertRaises(PermissionError):
+            self.circuit.read_file(access_token=token, user_authorized=True)
+        with self.assertRaises(LookupError):
+            self.circuit.read_file(access_token=token, user_authorized=True)
+        self.assertEqual(self.provider.reads, [])
+
+    def test_revoked_os_permission_blocks_new_listing(self):
+        self.provider.granted_scopes.remove("picked-folder")
+        with self.assertRaises(PermissionError):
+            self.circuit.list_files(
+                provider_id="android-saf", scope_id="picked-folder",
+                user_authorized=True,
+            )
+
+    def test_provider_must_supply_permission_revalidation(self):
+        class IncompleteProvider:
+            def list_files(self, *, scope_id):
+                return []
+            def read_file(self, *, file_id):
+                return b""
+        with self.assertRaises(TypeError):
+            MintraDeviceFileAccessCircuit([("incomplete", IncompleteProvider())])
 
     def test_inspection_discloses_platform_and_permission_boundaries(self):
         report = self.circuit.inspect()
