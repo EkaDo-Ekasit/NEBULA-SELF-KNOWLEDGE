@@ -1124,6 +1124,138 @@ class MINTRAAgent:
             "gap_analysis_id_semantics": "DETERMINISTIC_CONTENT_IDENTIFIER_NOT_AUTHENTICITY_PROOF",
         }
 
+
+    @staticmethod
+    def build_autonomous_review_plan(gap_analysis: dict) -> dict:
+        """Prioritize evidence-gap review recommendations without executing them.
+
+        "Autonomous" describes deterministic plan construction only. Every task
+        remains unassigned and NOT_EXECUTED until separately approved by an owner.
+        Unknown gap types are retained for manual review rather than discarded.
+        """
+        if not isinstance(gap_analysis, dict):
+            raise ValueError("gap_analysis must be an object")
+        if gap_analysis.get("schema") != "nebula.mintra_evidence_gap_analysis/1":
+            raise ValueError("unsupported MINTRA evidence gap analysis schema")
+        gap_records = gap_analysis.get("gap_records")
+        if not isinstance(gap_records, list) or any(
+            not isinstance(item, dict) for item in gap_records
+        ):
+            raise ValueError("gap_records must be a list of objects")
+
+        task_specs = {
+            "NO_EVIDENCE_REFERENCE_PATH": (
+                "IDENTIFY_EVIDENCE_REFERENCE", "HIGH",
+                "Identify whether a relevant evidence reference exists; do not invent a source."
+            ),
+            "UNKNOWN_EVIDENCE_REFERENCE": (
+                "RESOLVE_UNKNOWN_EVIDENCE_REFERENCE", "HIGH",
+                "Check the supplied catalog and source record for this unresolved evidence ID."
+            ),
+            "REQUIRED_EVIDENCE_REFERENCE_MISSING": (
+                "LOCATE_OPERATOR_REQUIRED_EVIDENCE_REFERENCE", "HIGH",
+                "Review the operator-supplied requirement and locate its referenced evidence."
+            ),
+            "REQUIREMENT_REFERENCES_UNKNOWN_CLAIM": (
+                "REVIEW_REQUIREMENT_CLAIM_MAPPING", "HIGH",
+                "Check the operator-supplied requirement-to-claim mapping."
+            ),
+            "MISSING_SOURCE_URI": (
+                "RECORD_SOURCE_URI", "MEDIUM",
+                "Review the source record and add its URI only when supported by source material."
+            ),
+            "MISSING_REVIEW_RECORD": (
+                "REVIEW_UNASSESSED_EVIDENCE", "MEDIUM",
+                "Review the evidence reference and prepare an explicit review record."
+            ),
+        }
+        priorities = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+        grouped = {}
+        for gap in gap_records:
+            gap_type = gap.get("gap_type")
+            if not isinstance(gap_type, str) or not gap_type.strip():
+                raise ValueError("each gap record requires a non-empty gap_type")
+            claim_id = gap.get("claim_id")
+            evidence_id = gap.get("evidence_id")
+            for field_name, value in (("claim_id", claim_id), ("evidence_id", evidence_id)):
+                if value is not None and (not isinstance(value, str) or not value.strip()):
+                    raise ValueError(f"{field_name} must be null or a non-empty string")
+            detail = gap.get("detail")
+            if detail is not None and not isinstance(detail, str):
+                raise ValueError("gap detail must be a string or null")
+            if gap_type in task_specs:
+                task_type, priority, instruction = task_specs[gap_type]
+            else:
+                task_type, priority, instruction = (
+                    "REVIEW_UNCLASSIFIED_EVIDENCE_GAP", "HIGH",
+                    "Manually inspect this unclassified evidence gap before determining an appropriate next step."
+                )
+            identity = {
+                "task_type": task_type,
+                "gap_type": gap_type,
+                "claim_id": claim_id,
+                "evidence_id": evidence_id,
+                "priority": priority,
+                "instruction": instruction,
+                "basis": gap.get("basis"),
+            }
+            canonical = json.dumps(
+                identity, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False
+            )
+            key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            if key not in grouped:
+                grouped[key] = {
+                    **identity,
+                    "task_id": key,
+                    "source_gap_details": [],
+                    "occurrence_count": 0,
+                }
+            grouped[key]["occurrence_count"] += 1
+            if detail and detail not in grouped[key]["source_gap_details"]:
+                grouped[key]["source_gap_details"].append(detail)
+
+        tasks = list(grouped.values())
+        tasks.sort(key=lambda item: (
+            priorities[item["priority"]], item["task_type"],
+            item["claim_id"] or "", item["evidence_id"] or "", item["task_id"]
+        ))
+        plan_identity = {
+            "schema": "nebula.mintra_autonomous_review_plan/1",
+            "source_gap_analysis_id": gap_analysis.get("gap_analysis_id"),
+            "source_gap_analysis_schema": gap_analysis["schema"],
+            "tasks": [item["task_id"] for item in tasks],
+        }
+        canonical_plan = json.dumps(
+            plan_identity, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        for task in tasks:
+            task["source_gap_details"].sort()
+            task["execution_status"] = "NOT_EXECUTED"
+            task["assignment_status"] = "UNASSIGNED"
+            task["owner_approval_required"] = True
+        return {
+            **plan_identity,
+            "plan_id": hashlib.sha256(canonical_plan.encode("utf-8")).hexdigest(),
+            "status": "REVIEW_REQUIRED" if tasks else "NO_REVIEW_TASKS",
+            "task_count": len(tasks),
+            "tasks": tasks,
+            "priority_semantics": "REVIEW_ORDER_ONLY_NOT_RISK_OR_CONFIDENCE_SCORE",
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "snapshots_written": False,
+            "provider_invoked": False,
+            "limitations": [
+                "Plan construction is deterministic and autonomous only in the sense of organizing supplied gap records.",
+                "Duplicate identical gap records are consolidated into one task with an occurrence count.",
+                "Unknown gap types remain visible as high-priority manual-review tasks.",
+                "Task and plan SHA-256 identifiers are content identifiers, not authenticity proofs.",
+                "Tasks are not assigned, persisted, fetched, sent, or executed; owner approval and a separately authorized executor are required.",
+                "No truth verdict, evidence-quality score, source retrieval, network, provider, or external action is performed.",
+            ],
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
