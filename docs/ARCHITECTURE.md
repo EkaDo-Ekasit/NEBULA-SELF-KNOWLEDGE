@@ -106,3 +106,13 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Workflow ID is a deterministic SHA-256 identifier derived from the intelligence schema, review-plan ID, and source-record count; it is not an authenticity proof.
 - The orchestration remains in-memory and read-only: `provider_invoked=false`, `execution_enabled=false`, `external_actions_executed=false`, and `snapshots_written=false`.
 - Review tasks remain `NOT_EXECUTED` and require owner approval before any separately authorized executor can act.
+
+
+## MINTRA provider evidence review
+
+- Injected providers may return plain text (legacy contract) or `MintraProviderOutput` with provider/model metadata and cited evidence IDs.
+- Structured output is checked against the evidence IDs supplied in the current request; unknown references are explicitly flagged.
+- Provider metadata is declared by the adapter and is not independently attested.
+- A matching evidence ID proves only that the identifier exists in the request input. It does not prove authenticity, source support, or claim correctness; source verification remains `NOT_PERFORMED`.
+- Plain-text output remains supported but is marked `NOT_PROVIDED_BY_PROVIDER` for machine-checkable references.
+- No provider implementation, credentials, network transport, provider selection, persistence, or external action is introduced.
