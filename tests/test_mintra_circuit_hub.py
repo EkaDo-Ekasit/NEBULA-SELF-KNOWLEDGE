@@ -82,6 +82,8 @@ class MintraCircuitHubTests(unittest.TestCase):
             "Explain oxidative phosphorylation", topic_ids=["CELL_RESP_06"]
         )
         self.assertTrue(request.evidence)
+        balance = hub.cellular_respiration_energy_balance()
+        self.assertEqual(balance["approximate_total_atp"], "30-32")
 
     def test_cellular_respiration_methods_require_configuration(self):
         hub = MintraCircuitHub(self.agent)
