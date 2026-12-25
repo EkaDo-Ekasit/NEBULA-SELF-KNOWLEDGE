@@ -496,9 +496,10 @@ class MintraCellularRespirationKnowledge:
     def prepare_biophysics_request(self, question: str, *, topic_ids: Iterable[str] | None = None) -> MintraRequest:
         if not isinstance(question, str) or not question.strip() or len(question) > 8000:
             raise ValueError("question must be non-empty text up to 8000 characters")
-        selected = BIOPHYSICS_TOPICS if topic_ids is None else tuple(
+        requested_ids = None if topic_ids is None else set(topic_ids)
+        selected = BIOPHYSICS_TOPICS if requested_ids is None else tuple(
             topic for topic in BIOPHYSICS_TOPICS
-            if topic["topic_id"] in set(topic_ids)
+            if topic["topic_id"] in requested_ids
         )
         if topic_ids is not None and not selected:
             raise ValueError("topic_ids must include at least one known biophysics topic")
@@ -513,7 +514,7 @@ class MintraCellularRespirationKnowledge:
             )
             for source_id in source_ids
         )
-        context = "\\n".join(
+        context = "\n".join(
             f"- {item['topic_id']} {item['title']}: {item['summary']} "
             f"Caveats: {' '.join(item['caveats'])}"
             for item in selected
@@ -522,8 +523,8 @@ class MintraCellularRespirationKnowledge:
             "Answer using only the supplied cellular-respiration biophysics context. "
             "Explain equations with units and sign conventions. Separate thermodynamics "
             "from kinetics, distinguish reference stoichiometry from universal constants, "
-            "and state when measured data are absent. Do not infer clinical status.\\n\\n"
-            f"Question: {question.strip()}\\n\\nBiophysics context:\\n{context}"
+            "and state when measured data are absent. Do not infer clinical status.\n\n"
+            f"Question: {question.strip()}\n\nBiophysics context:\n{context}"
         )
         return MintraRequest(message=message, evidence=evidence)
 
