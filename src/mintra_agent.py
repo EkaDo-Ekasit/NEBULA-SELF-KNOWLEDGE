@@ -1520,6 +1520,12 @@ class MINTRAAgent:
                 or any(char not in "0123456789abcdef" for char in result_digest)
             ):
                 raise ValueError("execution_result_sha256 must be a lowercase SHA-256 digest")
+            idempotency_digest = record.get("idempotency_key_sha256")
+            if idempotency_digest is not None and (
+                not isinstance(idempotency_digest, str) or len(idempotency_digest) != 64
+                or any(char not in "0123456789abcdef" for char in idempotency_digest)
+            ):
+                raise ValueError("idempotency_key_sha256 must be a lowercase SHA-256 digest")
             entry = {
                 "schema": "nebula.mintra_action_audit_entry/1",
                 "sequence": len(trail) + 1,
@@ -1534,6 +1540,7 @@ class MINTRAAgent:
                 "execution_attempted": execution_attempted,
                 "execution_status": execution_status,
                 "execution_result_sha256": result_digest,
+                "idempotency_key_sha256": idempotency_digest,
                 "execution_performed": execution_attempted,
                 "external_action_executed": external_action_executed,
             }
@@ -1643,6 +1650,11 @@ class MINTRAAgent:
                 "request_sha256": decision["request_sha256"],
                 "adapter_id": adapter_id,
                 "authority_decision": decision,
+                "idempotency_key_sha256": (
+                    hashlib.sha256(action_request["idempotency_key"].encode("utf-8")).hexdigest()
+                    if isinstance(action_request.get("idempotency_key"), str)
+                    and action_request["idempotency_key"] else None
+                ),
             }],
         )
         return {
@@ -1688,6 +1700,98 @@ class MINTRAAgent:
         adapter_id = action_request.get("adapter_id")
         if not isinstance(adapter_id, str) or not adapter_id.strip():
             raise ValueError("action_request requires a non-empty adapter_id")
+
+        # Reject a replay before adapter inspection or dispatch. This guard is
+        # effective only when the caller supplies the latest trusted audit trail;
+        # durable/concurrent enforcement belongs in an atomic persistent store.
+        prior_entries = [] if existing_audit_entries is None else existing_audit_entries
+        prior_verification = cls.verify_action_audit_trail(prior_entries)
+        if not prior_verification["valid"]:
+            raise ValueError(
+                "existing action audit trail is invalid; replay guard cannot proceed"
+            )
+        idempotency_key = action_request.get("idempotency_key")
+        if idempotency_key is not None and (
+            not isinstance(idempotency_key, str) or not idempotency_key.strip()
+        ):
+            raise ValueError("idempotency_key must be a non-empty string when supplied")
+        idempotency_digest = (
+            hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+            if isinstance(idempotency_key, str) else None
+        )
+        replay_match = next((
+            entry for entry in prior_entries
+            if entry.get("execution_attempted") is True
+            and (
+                entry.get("action_id") == action_request.get("action_id")
+                or (
+                    idempotency_digest is not None
+                    and entry.get("adapter_id") == adapter_id
+                    and entry.get("idempotency_key_sha256") == idempotency_digest
+                )
+            )
+        ), None)
+        if replay_match is not None:
+            timestamp = recorded_at or datetime.now(timezone.utc).isoformat()
+            request_canonical = json.dumps(
+                action_request, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False
+            )
+            request_digest = hashlib.sha256(request_canonical.encode("utf-8")).hexdigest()
+            previous_hash = prior_verification["final_entry_hash"]
+            replay_identity = {
+                "previous_entry_hash": previous_hash,
+                "request_sha256": request_digest,
+                "recorded_at": timestamp,
+                "event_type": "IDEMPOTENCY_REPLAY_BLOCKED",
+            }
+            replay_audit_id = hashlib.sha256(json.dumps(
+                replay_identity, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")).hexdigest()
+            replay_decision = {
+                "decision": "BLOCK_IDEMPOTENCY_REPLAY",
+                "action_id": action_request["action_id"],
+                "request_sha256": request_digest,
+                "replay_of_audit_id": replay_match["audit_id"],
+                "reason": (
+                    "ACTION_ID_ALREADY_SEEN"
+                    if replay_match.get("action_id") == action_request.get("action_id")
+                    else "IDEMPOTENCY_KEY_ALREADY_SEEN_FOR_ADAPTER"
+                ),
+            }
+            replay_audit = cls.append_action_audit_trail(
+                existing_entries=prior_entries,
+                audit_records=[{
+                    "audit_id": replay_audit_id,
+                    "recorded_at": timestamp,
+                    "action_id": action_request["action_id"],
+                    "request_sha256": request_digest,
+                    "adapter_id": adapter_id,
+                    "authority_decision": replay_decision,
+                    "event_type": "IDEMPOTENCY_REPLAY_BLOCKED",
+                    "idempotency_key_sha256": idempotency_digest,
+                }],
+            )
+            return {
+                "schema": "nebula.mintra_registered_action_review/1",
+                "authority_decision": replay_decision,
+                "action_audit_trail": replay_audit,
+                "execution_status": "BLOCKED_IDEMPOTENCY_REPLAY",
+                "execution_attempted": False,
+                "external_action_executed": False,
+                "adapter_result": None,
+                "replay_guard": {
+                    "status": "DUPLICATE_BLOCKED",
+                    "matched_audit_id": replay_match["audit_id"],
+                    "idempotency_key_persisted": False,
+                },
+                "limitations": [
+                    "Replay prevention depends on the caller supplying the latest trusted audit trail.",
+                    "This in-memory check is not atomic across concurrent workers and is not durable across process restarts.",
+                    "Use a durable store with a unique constraint or atomic reservation on the scoped idempotency key before production execution.",
+                ],
+            }
 
         # Validate the caller-supplied registry before consulting a runtime adapter.
         if not isinstance(adapter_registry_records, list) or any(
@@ -1863,6 +1967,7 @@ class MINTRAAgent:
                 "execution_status": outcome_status,
                 "execution_result_sha256": result_digest,
                 "external_action_executed": external_action_executed,
+                "idempotency_key_sha256": idempotency_digest,
             }],
         )
         review.update({

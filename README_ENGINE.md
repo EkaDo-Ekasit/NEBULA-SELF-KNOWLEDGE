@@ -239,3 +239,13 @@ This is a policy-and-audit circuit only. It does not call adapters, send message
 Only `ALLOW_AUTONOMOUS_EXECUTION` or `ALLOW_AFTER_ACTION_SPECIFIC_APPROVAL` reaches the adapter. Protected actions remain blocked until approval is bound to the exact request digest. The gateway calls the adapter once, never retries automatically, and records a second audit event containing only a result digest and bounded status metadata. Raw adapter output is not written into the audit chain.
 
 No concrete provider adapter, credential, token, or service connection is bundled. A host integration must implement the protocol using its own authorized connector. Adapter exceptions and reported failures can follow partial remote side effects; reconcile the target service before retrying. The audit chain remains in memory and requires a separately authorized durable store.
+
+
+## MINTRA idempotency replay guard
+
+- `MINTRAAgent.execute_registered_action()` now checks the supplied, hash-chain-verified action audit history before inspecting or dispatching an adapter.
+- A previously seen action ID is blocked. A previously seen idempotency key is blocked within the same adapter scope, including when the request payload or action ID changes.
+- Audit entries store only SHA-256 digests of idempotency keys; raw keys are not copied into the audit chain.
+- A blocked replay is recorded as `IDEMPOTENCY_REPLAY_BLOCKED` and never reaches the adapter.
+- This is an in-memory sequential replay guard only. It does not prevent concurrent races, survive process restarts, or establish exactly-once execution.
+- Production enforcement requires a durable, atomic idempotency reservation (for example, a database unique constraint) and, where supported, reuse of the same key at the provider boundary. An unknown outcome remains subject to reconciliation, not blind retry.
