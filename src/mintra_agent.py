@@ -948,6 +948,182 @@ class MINTRAAgent:
             "traceability_id_semantics": "DETERMINISTIC_CONTENT_IDENTIFIER_NOT_AUTHENTICITY_PROOF",
         }
 
+
+    @classmethod
+    def build_evidence_gap_analysis(
+        cls,
+        traceability_report: dict,
+        required_evidence_ids_by_claim: dict[str, list[str]] | None = None,
+    ) -> dict:
+        """Report explicit evidence-reference gaps without inferring what evidence is needed.
+
+        Required evidence IDs are operator-supplied review criteria. Without them,
+        only observable traceability gaps are reported. This method does not score
+        evidence quality, determine truth, fetch sources, or invent requirements.
+        """
+        if not isinstance(traceability_report, dict):
+            raise ValueError("traceability_report must be an object")
+        if traceability_report.get("schema") != "nebula.mintra_claim_traceability/1":
+            raise ValueError("unsupported claim traceability schema")
+        claims = traceability_report.get("claims")
+        if not isinstance(claims, list) or any(not isinstance(item, dict) for item in claims):
+            raise ValueError("traceability claims must be a list of objects")
+
+        requirements = {} if required_evidence_ids_by_claim is None else required_evidence_ids_by_claim
+        if not isinstance(requirements, dict):
+            raise ValueError("required_evidence_ids_by_claim must be an object")
+        normalized_requirements = {}
+        for claim_id, evidence_ids in requirements.items():
+            if not isinstance(claim_id, str) or not claim_id.strip():
+                raise ValueError("required-evidence mapping keys must be non-empty claim IDs")
+            if not isinstance(evidence_ids, list) or any(
+                not isinstance(item, str) or not item.strip() for item in evidence_ids
+            ):
+                raise ValueError("each required evidence value must be a list of non-empty IDs")
+            if len(set(evidence_ids)) != len(evidence_ids):
+                raise ValueError(f"duplicate required evidence ID for claim {claim_id}")
+            normalized_requirements[claim_id] = sorted(evidence_ids)
+
+        claims_by_id = {}
+        for claim in claims:
+            claim_id = claim.get("claim_id")
+            if not isinstance(claim_id, str) or not claim_id.strip():
+                raise ValueError("each traceability claim requires a non-empty claim_id")
+            if claim_id in claims_by_id:
+                raise ValueError(f"duplicate traceability claim_id: {claim_id}")
+            evidence_paths = claim.get("evidence_paths")
+            if not isinstance(evidence_paths, list) or any(
+                not isinstance(item, dict) for item in evidence_paths
+            ):
+                raise ValueError(f"claim {claim_id} evidence_paths must be a list of objects")
+            claims_by_id[claim_id] = claim
+
+        unknown_requirement_claims = sorted(set(normalized_requirements) - set(claims_by_id))
+        gap_records = []
+        claim_results = []
+        for claim_id in sorted(claims_by_id):
+            claim = claims_by_id[claim_id]
+            evidence_paths = claim["evidence_paths"]
+            known_paths = {}
+            unknown_ids = set(claim.get("unknown_evidence_ids", []))
+            for item in evidence_paths:
+                evidence_id = item.get("evidence_id")
+                if not isinstance(evidence_id, str) or not evidence_id.strip():
+                    raise ValueError(f"claim {claim_id} has an invalid evidence path ID")
+                if item.get("catalog_match") is True:
+                    known_paths[evidence_id] = item
+                else:
+                    unknown_ids.add(evidence_id)
+
+            claim_gaps = []
+            def add_gap(gap_type, evidence_id=None, detail=None, basis="OBSERVED_TRACEABILITY"):
+                gap = {
+                    "claim_id": claim_id,
+                    "gap_type": gap_type,
+                    "evidence_id": evidence_id,
+                    "detail": detail,
+                    "basis": basis,
+                }
+                claim_gaps.append(gap)
+                gap_records.append(gap)
+
+            if not evidence_paths:
+                add_gap(
+                    "NO_EVIDENCE_REFERENCE_PATH",
+                    detail="No evidence identifiers are linked to this claim in the supplied traceability report.",
+                )
+            for evidence_id in sorted(unknown_ids):
+                add_gap(
+                    "UNKNOWN_EVIDENCE_REFERENCE",
+                    evidence_id=evidence_id,
+                    detail="The referenced evidence ID does not match an entry in the supplied evidence catalog.",
+                )
+            for evidence_id, item in sorted(known_paths.items()):
+                source_uri = item.get("source_uri")
+                if not isinstance(source_uri, str) or not source_uri.strip():
+                    add_gap(
+                        "MISSING_SOURCE_URI",
+                        evidence_id=evidence_id,
+                        detail="The catalog entry has no source URI recorded.",
+                    )
+                if item.get("review_record_count", 0) == 0:
+                    add_gap(
+                        "MISSING_REVIEW_RECORD",
+                        evidence_id=evidence_id,
+                        detail="No review-trail entry is linked to this evidence ID.",
+                    )
+
+            required_ids = normalized_requirements.get(claim_id, [])
+            for evidence_id in required_ids:
+                if evidence_id not in known_paths:
+                    add_gap(
+                        "REQUIRED_EVIDENCE_REFERENCE_MISSING",
+                        evidence_id=evidence_id,
+                        detail="An operator-specified required evidence ID is not present as a matched catalog reference for this claim.",
+                        basis="OPERATOR_SUPPLIED_REQUIREMENT",
+                    )
+
+            claim_results.append({
+                "claim_id": claim_id,
+                "proposition": claim.get("proposition"),
+                "gap_count": len(claim_gaps),
+                "gap_status": "GAPS_IDENTIFIED" if claim_gaps else "NO_RECORDED_REFERENCE_GAPS",
+                "gaps": claim_gaps,
+                "required_evidence_ids": required_ids,
+                "requirements_basis": (
+                    "OPERATOR_SUPPLIED" if claim_id in normalized_requirements
+                    else "NO_EXPLICIT_REQUIREMENTS_SUPPLIED"
+                ),
+                "truth_determined": False,
+            })
+
+        for claim_id in unknown_requirement_claims:
+            gap_records.append({
+                "claim_id": claim_id,
+                "gap_type": "REQUIREMENT_REFERENCES_UNKNOWN_CLAIM",
+                "evidence_id": None,
+                "detail": "Operator-supplied requirements refer to a claim absent from the traceability report.",
+                "basis": "OPERATOR_SUPPLIED_REQUIREMENT",
+            })
+
+        payload = {
+            "schema": "nebula.mintra_evidence_gap_analysis/1",
+            "agent": "MINTRA",
+            "claim_count": len(claim_results),
+            "gap_count": len(gap_records),
+            "claims": claim_results,
+            "unmatched_requirement_claim_ids": unknown_requirement_claims,
+            "requirements_mode": (
+                "OPERATOR_SUPPLIED_REQUIREMENTS" if normalized_requirements
+                else "OBSERVED_TRACEABILITY_ONLY"
+            ),
+            "gap_records": gap_records,
+            "interpretation": (
+                "Gaps describe missing or unresolved reference-path elements only. "
+                "They do not establish that a claim is false, that a source is unreliable, "
+                "or that a particular additional source is scientifically or legally required."
+            ),
+            "limitations": [
+                "Required evidence IDs are criteria supplied explicitly by the operator; MINTRA does not infer them.",
+                "A recorded URI does not prove source availability, authenticity, or claim support.",
+                "A review record is not independently authenticated reviewer activity.",
+                "No truth verdict, confidence score, evidence-quality score, or source ranking is produced.",
+                "The analysis is deterministic, in-memory, and read-only; no network, provider, persistence, or external action is used.",
+            ],
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "snapshots_written": False,
+            "provider_invoked": False,
+        }
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        return {
+            **payload,
+            "gap_analysis_id": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "gap_analysis_id_semantics": "DETERMINISTIC_CONTENT_IDENTIFIER_NOT_AUTHENTICITY_PROOF",
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
