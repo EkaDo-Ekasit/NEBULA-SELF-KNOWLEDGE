@@ -159,3 +159,10 @@ print(consensus["claims"])
 ```
 
 Each observation requires a unique observation ID, a claim ID, one exact proposition, a direction (`SUPPORTS`, `CONTRADICTS`, or `MENTIONS`), and evidence IDs. A claim ID cannot be reused for a different proposition. Unknown references are preserved but excluded from directional evidence groups. Conflicting directions are reported as `CONFLICTING_EVIDENCE_DIRECTIONS`; this is not a truth verdict. Evidence status is retained without invented weighting or confidence scores. The workflow is deterministic, in-memory, and read-only.
+
+
+### MINTRA evidence coverage and traceability audit
+
+The existing evidence consensus output now includes evidence_coverage. It reports catalog items not referenced by any observation, unknown reference IDs, catalog entries without a source URI, and evidence IDs reused across multiple claims. It also lists the claims and observation directions associated with each catalog item.
+
+These are review cues, not quality scores: an unused source may still be relevant, a source reused across claims may be legitimate, and a URI does not prove authenticity or claim support. The audit is deterministic, in-memory, and read-only; it does not fetch URLs or change evidence status.
