@@ -71,7 +71,8 @@ def parse_fasta_chunks(
             "source_uri": source_uri,
             "source_reference_status": "SOURCE_UNVERIFIED" if source_uri else "NOT_AVAILABLE",
             "source_file_hash_verified": False,
-            "sequence_retained": False,
+            "sequence_included_in_output": True,
+            "sequence_persisted_by_parser": False,
             "sequence": sequence,
         }
 
