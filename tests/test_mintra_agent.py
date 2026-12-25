@@ -554,5 +554,69 @@ class MintraAgentTests(unittest.TestCase):
             MINTRAAgent().run_repository_review(["not-a-record"])
 
 
+
+    def test_evidence_gap_analysis_reports_observed_gaps_without_truth_judgment(self):
+        evidence = [
+            EvidenceItem("source-a", "SOURCE_UNVERIFIED", "Source A", "https://example.org/a"),
+            EvidenceItem("source-b", "NOT_AVAILABLE", "Source B"),
+        ]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a", "missing-source"]},
+        ]
+        consensus = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        trace = MINTRAAgent.build_claim_traceability(consensus)
+        gaps = MINTRAAgent.build_evidence_gap_analysis(
+            trace, {"claim-1": ["source-a", "required-source"]}
+        )
+        claim = gaps["claims"][0]
+        gap_types = {item["gap_type"] for item in claim["gaps"]}
+        self.assertIn("UNKNOWN_EVIDENCE_REFERENCE", gap_types)
+        self.assertIn("MISSING_REVIEW_RECORD", gap_types)
+        self.assertIn("REQUIRED_EVIDENCE_REFERENCE_MISSING", gap_types)
+        self.assertFalse(claim["truth_determined"])
+        self.assertFalse(gaps["external_actions_executed"])
+        self.assertEqual(gaps["requirements_mode"], "OPERATOR_SUPPLIED_REQUIREMENTS")
+
+    def test_evidence_gap_analysis_reports_missing_uri_and_no_reference_path(self):
+        evidence = [EvidenceItem("source-a", "SOURCE_UNVERIFIED", "Source A")]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a"]},
+        ]
+        consensus = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        trace = MINTRAAgent.build_claim_traceability(consensus)
+        gaps = MINTRAAgent.build_evidence_gap_analysis(trace)
+        self.assertIn("MISSING_SOURCE_URI", {item["gap_type"] for item in gaps["gap_records"]})
+
+        empty_consensus = MINTRAAgent().build_evidence_consensus([], [])
+        empty_trace = MINTRAAgent.build_claim_traceability(empty_consensus)
+        # A claim with no observations is valid in a supplied traceability report.
+        empty_trace["claims"] = [{
+            "claim_id": "claim-empty", "proposition": "No observations supplied.",
+            "evidence_paths": [], "unknown_evidence_ids": [],
+        }]
+        empty_gaps = MINTRAAgent.build_evidence_gap_analysis(empty_trace)
+        self.assertEqual(empty_gaps["claims"][0]["gaps"][0]["gap_type"], "NO_EVIDENCE_REFERENCE_PATH")
+
+    def test_evidence_gap_analysis_is_deterministic_and_validates_requirements(self):
+        evidence = [EvidenceItem("source-a", "SOURCE_UNVERIFIED", "Source A", "https://example.org/a")]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a"]},
+        ]
+        consensus = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        trace = MINTRAAgent.build_claim_traceability(consensus)
+        first = MINTRAAgent.build_evidence_gap_analysis(trace)
+        second = MINTRAAgent.build_evidence_gap_analysis(trace)
+        self.assertEqual(first["gap_analysis_id"], second["gap_analysis_id"])
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_evidence_gap_analysis(trace, {"claim-1": ["source-a", "source-a"]})
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_evidence_gap_analysis({"schema": "unknown", "claims": []})
+
 if __name__ == "__main__":
     unittest.main()
