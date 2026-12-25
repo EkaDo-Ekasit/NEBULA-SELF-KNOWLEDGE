@@ -7,14 +7,15 @@ from src.mintra_belief_circuit import (
 )
 
 
-def ev(evidence_id, source_id, relation="SUPPORTS", status="SOURCE_VERIFIED", **kwargs):
+def ev(evidence_id, source_id, relation="SUPPORTS", status="SOURCE_VERIFIED",
+       observed_at="2026-12-25T08:00:00+07:00", **kwargs):
     return BeliefEvidence(
         evidence_id=evidence_id,
         source_id=source_id,
         relation=relation,
         evidence_status=status,
         summary="A supplied evidence summary.",
-        observed_at="2026-12-25T08:00:00+07:00",
+        observed_at=observed_at,
         **kwargs,
     )
 
