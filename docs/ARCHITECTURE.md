@@ -45,6 +45,14 @@ Build an evidence-first, read-only inventory, static dependency map, static decl
 - The method is in-memory only: no filesystem reads/writes, network, GitHub API, code execution, snapshot append, merge, or deployment.
 - Output schema: nebula.mintra_intelligence_report/1.
 
+## MINTRA review planner
+- `MINTRAAgent.build_review_plan()` converts `nebula.mintra_intelligence_report/1` findings into a deterministic review queue.
+- Priorities are conservative review ordering, not risk probabilities or scientific scores.
+- Unknown finding types become high-priority manual-review tasks; they are never silently dropped.
+- Task and plan identifiers are SHA-256 hashes of canonical task data and are not authenticity proofs.
+- Every task remains `NOT_EXECUTED` with `owner_approval_required=true`.
+- `execution_enabled=false`; the planner does not persist, assign, send, or execute tasks and performs no external action.
+
 ## Repository intelligence contract
 - Input: local JSONL manifest supplied by the operator.
 - Each repository must have a valid owner/name identifier, `allowlisted=true`, and `access=READ_ONLY`.

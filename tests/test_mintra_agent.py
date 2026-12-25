@@ -121,6 +121,66 @@ class MintraAgentTests(unittest.TestCase):
         self.assertEqual(report["status"], "NO_SOURCE_RECORDS")
         self.assertEqual(report["source_record_count"], 0)
 
+    def test_review_plan_prioritizes_findings_without_executing(self):
+        report = {
+            "schema": "nebula.mintra_intelligence_report/1",
+            "findings": [
+                {"finding": "UNVALIDATED_STATIC_DECLARATIONS", "count": 2,
+                 "evidence_status": "STATIC_ANALYSIS_ONLY"},
+                {"finding": "UNRESOLVED_STATIC_IMPORTS", "count": 1,
+                 "evidence_status": "STATIC_ANALYSIS_ONLY"},
+                {"finding": "DECLARED_REPOSITORY_RELATIONSHIPS", "count": 1,
+                 "evidence_status": "DECLARED_EVIDENCE_REFERENCE_ONLY"},
+            ],
+        }
+        plan = MINTRAAgent().build_review_plan(report)
+        self.assertEqual(plan["status"], "REVIEW_REQUIRED")
+        self.assertEqual(plan["task_count"], 3)
+        self.assertEqual(plan["tasks"][0]["priority"], "HIGH")
+        self.assertTrue(all(task["owner_approval_required"] for task in plan["tasks"]))
+        self.assertTrue(all(task["execution_status"] == "NOT_EXECUTED" for task in plan["tasks"]))
+        self.assertFalse(plan["execution_enabled"])
+        self.assertFalse(plan["external_actions_executed"])
+        self.assertFalse(plan["snapshots_written"])
+
+    def test_review_plan_is_deterministic(self):
+        report = {
+            "schema": "nebula.mintra_intelligence_report/1",
+            "findings": [{"finding": "UNRESOLVED_STATIC_IMPORTS", "count": 3,
+                          "evidence_status": "STATIC_ANALYSIS_ONLY"}],
+        }
+        first = MINTRAAgent().build_review_plan(report)
+        second = MINTRAAgent().build_review_plan(report)
+        self.assertEqual(first["plan_id"], second["plan_id"])
+        self.assertEqual(first["tasks"], second["tasks"])
+
+    def test_review_plan_empty_findings_is_explicit(self):
+        plan = MINTRAAgent().build_review_plan({
+            "schema": "nebula.mintra_intelligence_report/1",
+            "findings": [],
+        })
+        self.assertEqual(plan["status"], "NO_REVIEW_TASKS")
+        self.assertEqual(plan["task_count"], 0)
+
+    def test_review_plan_preserves_unknown_findings_for_manual_review(self):
+        plan = MINTRAAgent().build_review_plan({
+            "schema": "nebula.mintra_intelligence_report/1",
+            "findings": [{"finding": "NEW_FINDING_TYPE", "count": 1,
+                          "evidence_status": "SOURCE_UNVERIFIED"}],
+        })
+        self.assertEqual(plan["tasks"][0]["task_type"], "REVIEW_UNCLASSIFIED_FINDING")
+        self.assertEqual(plan["tasks"][0]["priority"], "HIGH")
+
+    def test_review_plan_rejects_invalid_counts_and_schema(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent().build_review_plan({
+                "schema": "nebula.mintra_intelligence_report/1",
+                "findings": [{"finding": "UNRESOLVED_STATIC_IMPORTS", "count": True,
+                              "evidence_status": "STATIC_ANALYSIS_ONLY"}],
+            })
+        with self.assertRaises(ValueError):
+            MINTRAAgent().build_review_plan({"schema": "unknown", "findings": []})
+
     def test_evidence_status_registry_is_nonempty(self):
         self.assertIn("NOT_AVAILABLE", EVIDENCE_STATUSES)
         self.assertIn("SYNTHETIC_FIXTURE", EVIDENCE_STATUSES)
