@@ -1718,7 +1718,7 @@ class MINTRAAgent:
                     live_capability = inspect_method()
                 except Exception as exc:
                     inspection_error = "ADAPTER_INSPECTION_FAILED:" + type(exc).__name__
-                if live_capability is not None and not isinstance(live_capability, dict):
+                if not isinstance(live_capability, dict):
                     inspection_error = "ADAPTER_INSPECTION_RETURNED_INVALID_TYPE"
         else:
             inspection_error = "ADAPTER_INSTANCE_NOT_INJECTED"
