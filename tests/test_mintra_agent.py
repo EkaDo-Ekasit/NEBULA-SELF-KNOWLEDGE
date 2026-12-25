@@ -723,6 +723,7 @@ class MintraAgentTests(unittest.TestCase):
             "action_id": "action-fin-1", "scope": "finance",
             "action_type": "FINANCIAL_TRANSACTION", "impact": "CRITICAL",
             "reversible": False, "operation": "submit_payment",
+            "idempotency_key": "finance-action-fin-1",
         }
         policy = {
             "grant_id": "owner-grant-all-scopes", "grant_status": "ACTIVE",
@@ -785,6 +786,7 @@ class MintraAgentTests(unittest.TestCase):
             "action_id": "action-004", "scope": "mail",
             "action_type": "EXTERNAL_COMMUNICATION", "impact": "HIGH",
             "reversible": True, "operation": "send_message",
+            "idempotency_key": "mail-action-004",
         }
         policy = {
             "grant_status": "ACTIVE", "owner_authorized": True,
@@ -867,6 +869,7 @@ class MintraAgentTests(unittest.TestCase):
             "action_id": "action-registered-003", "adapter_id": "payments",
             "scope": "finance", "action_type": "FINANCIAL_TRANSACTION",
             "impact": "CRITICAL", "reversible": False, "operation": "submit_payment",
+            "idempotency_key": "payments-action-registered-003",
         }
         policy = {
             "grant_status": "ACTIVE", "owner_authorized": True,
