@@ -234,3 +234,13 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - A reservation without a matching outcome remains unresolved and blocks replay. It requires target-service reconciliation before recovery.
 - This SQLite implementation is durable on one host, not a distributed multi-host service. Multi-host deployments need a shared transactional database with equivalent uniqueness and atomicity.
 - The gateway fails closed if reservation persistence is unavailable. Failure to persist an outcome after dispatch is surfaced as reconciliation-required.
+
+
+## MINTRA durable execution reconciliation review
+
+- The existing SQLite ledger exposes reservations with no matching execution outcome through a read-only pending-reconciliation query.
+- `MINTRAAgent.review_pending_execution_reconciliation()` reports pending records, latest operator disposition, and explicit `retry_authorized=false` / `execution_enabled=false` boundaries.
+- Operator reconciliation dispositions are appended separately as `REMOTE_EFFECT_CONFIRMED`, `NO_REMOTE_EFFECT_CONFIRMED`, or `UNRESOLVED`; each record stores an evidence-reference SHA-256 digest, not the raw reference.
+- Reconciliation records have UPDATE/DELETE triggers. They require a matching reservation and are rejected after an execution outcome exists.
+- A disposition is an operator-supplied declaration, not independent verification. It does not prove remote state, authorize retry, inspect a target service, or trigger an external action.
+- Any recovery remains a separate action-specific decision requiring target-service evidence and owner approval. No automatic retry, merge, or deployment is implemented.

@@ -260,3 +260,8 @@ No concrete provider adapter, credential, token, or service connection is bundle
 - A reservation without an outcome after a crash remains unresolved and blocks replay. Reconcile the target service before any separately authorized recovery.
 - SQLite is a single-host/local-file option, not a distributed multi-host ledger. Multi-host production requires a shared transactional database implementing equivalent atomic reservation semantics.
 - Reservation failure blocks dispatch. Outcome-write failure after dispatch returns `OUTCOME_PERSISTENCE_FAILED_RECONCILIATION_REQUIRED`; never blindly retry.
+
+
+### MINTRA execution reconciliation review
+
+The existing durable execution ledger now exposes reservations that have no execution outcome. `MINTRAAgent.review_pending_execution_reconciliation()` presents these records as a read-only human-review queue. An operator may append a reconciliation disposition (`REMOTE_EFFECT_CONFIRMED`, `NO_REMOTE_EFFECT_CONFIRMED`, or `UNRESOLVED`) with a SHA-256 digest of the evidence reference. The disposition is an operator declaration, not independent verification. Reconciliation events have separate append-only storage and UPDATE/DELETE guards. No target service is inspected, no action is retried, and no retry is authorized by this workflow.

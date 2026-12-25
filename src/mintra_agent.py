@@ -2062,6 +2062,44 @@ class MINTRAAgent:
         })
         return review
 
+    @staticmethod
+    def review_pending_execution_reconciliation(execution_ledger) -> dict:
+        """Expose unresolved durable reservations for human review only.
+
+        This method is read-only: it does not inspect target services, dispatch
+        adapters, infer remote effects, authorize retries, or mutate the ledger.
+        """
+        listing = getattr(execution_ledger, "list_pending_reconciliation", None)
+        if not callable(listing):
+            raise ValueError("execution_ledger does not support reconciliation review")
+        pending = listing()
+        if not isinstance(pending, list) or any(not isinstance(item, dict) for item in pending):
+            raise ValueError("execution ledger returned an invalid reconciliation queue")
+        return {
+            "schema": "nebula.mintra_execution_reconciliation_review/1",
+            "status": "RECONCILIATION_REVIEW_REQUIRED" if pending else "NO_PENDING_RECONCILIATION",
+            "pending_count": len(pending),
+            "items": [{
+                "action_id": item.get("action_id"),
+                "adapter_id": item.get("adapter_id"),
+                "reservation_recorded_at": item.get("recorded_at"),
+                "latest_disposition": item.get("latest_disposition"),
+                "latest_reconciliation_event_id": item.get("latest_reconciliation_event_id"),
+                "owner_approval_required": True,
+                "retry_authorized": False,
+                "execution_enabled": False,
+            } for item in pending],
+            "read_only": True,
+            "target_service_inspected": False,
+            "external_actions_executed": False,
+            "limitations": [
+                "A pending reservation is an unknown outcome, not proof that the remote action failed.",
+                "Reconciliation dispositions are operator-supplied declarations and are not independently verified.",
+                "Inspect the target service and preserve evidence before any separately approved recovery.",
+                "A reconciliation record does not authorize or trigger a retry.",
+            ],
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
