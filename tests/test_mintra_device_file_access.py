@@ -128,6 +128,7 @@ class DeviceFileAccessTests(unittest.TestCase):
         self.assertEqual(result["size_bytes"], 4)
         self.assertEqual(len(result["sha256"]), 64)
         self.assertFalse(result["content_retained_by_circuit"])
+        self.assertTrue(result["provider_resources_released"])
 
     def test_unknown_provider_and_handle_are_rejected(self):
         with self.assertRaises(LookupError):
@@ -226,6 +227,72 @@ class DeviceFileAccessTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             MintraDeviceFileAccessCircuit([("incomplete", IncompleteProvider())])
 
+    def test_permission_check_error_fails_closed_and_revokes_scope(self):
+        class FailingPermissionProvider(FakeFiles):
+            def is_scope_granted(self, *, scope_id):
+                raise OSError("permission service unavailable")
+
+        provider = FailingPermissionProvider()
+        circuit = MintraDeviceFileAccessCircuit([("unstable", provider)])
+        with self.assertRaises(PermissionError):
+            circuit.list_files(
+                provider_id="unstable", scope_id="picked-folder",
+                user_authorized=True,
+            )
+        self.assertEqual(circuit.inspect()["active_file_handle_count"], 0)
+
+    def test_permission_check_error_revokes_existing_handles(self):
+        class SwitchablePermissionProvider(FakeFiles):
+            fail_check = False
+            def is_scope_granted(self, *, scope_id):
+                if self.fail_check:
+                    raise OSError("permission service unavailable")
+                return super().is_scope_granted(scope_id=scope_id)
+
+        provider = SwitchablePermissionProvider()
+        circuit = MintraDeviceFileAccessCircuit([("switchable", provider)])
+        token = circuit.list_files(
+            provider_id="switchable", scope_id="picked-folder",
+            user_authorized=True,
+        )["files"][0]["access_token"]
+        provider.fail_check = True
+        with self.assertRaises(PermissionError):
+            circuit.read_file(access_token=token, user_authorized=True)
+        with self.assertRaises(LookupError):
+            circuit.read_file(access_token=token, user_authorized=True)
+
+    def test_provider_read_error_invalidates_only_failed_handle(self):
+        class FailingReadProvider(FakeFiles):
+            def read_file(self, *, file_id):
+                raise OSError("provider stream failed")
+
+        provider = FailingReadProvider()
+        circuit = MintraDeviceFileAccessCircuit([("failing-read", provider)])
+        token = circuit.list_files(
+            provider_id="failing-read", scope_id="picked-folder",
+            user_authorized=True,
+        )["files"][0]["access_token"]
+        with self.assertRaises(OSError):
+            circuit.read_file(access_token=token, user_authorized=True)
+        with self.assertRaises(LookupError):
+            circuit.read_file(access_token=token, user_authorized=True)
+
+    def test_non_bytes_provider_result_invalidates_handle(self):
+        class InvalidReadProvider(FakeFiles):
+            def read_file(self, *, file_id):
+                return "not-bytes"
+
+        provider = InvalidReadProvider()
+        circuit = MintraDeviceFileAccessCircuit([("invalid-read", provider)])
+        token = circuit.list_files(
+            provider_id="invalid-read", scope_id="picked-folder",
+            user_authorized=True,
+        )["files"][0]["access_token"]
+        with self.assertRaises(TypeError):
+            circuit.read_file(access_token=token, user_authorized=True)
+        with self.assertRaises(LookupError):
+            circuit.read_file(access_token=token, user_authorized=True)
+
     def test_inspection_discloses_platform_and_permission_boundaries(self):
         report = self.circuit.inspect()
         self.assertTrue(report["read_only"])
@@ -234,6 +301,9 @@ class DeviceFileAccessTests(unittest.TestCase):
         self.assertFalse(report["live_device_adapters_connected"])
         self.assertTrue(report["metadata_allowlist_enforced"])
         self.assertEqual(report["max_files_per_list"], MAX_FILES_PER_LIST)
+        self.assertTrue(report["permission_check_failure_fails_closed"])
+        self.assertTrue(report["failed_read_invalidates_handle"])
+        self.assertTrue(report["native_resource_release_required"])
 
 
 if __name__ == "__main__":
