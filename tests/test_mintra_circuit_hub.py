@@ -7,6 +7,7 @@ from src.mintra_external_first_search import MintraExternalFirstSearchCircuit
 from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
+from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 from src.mintra_circuit_hub import MintraCircuitHub
 
 
@@ -52,13 +53,40 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION")
         )
         self.assertFalse(report.time_source_connected)
+        self.assertFalse(report.cellular_respiration_knowledge_connected)
         self.assertTrue(report.shared_agent_instance_verified)
         self.assertFalse(report.external_actions_executed)
         self.assertFalse(report.media_captured)
         self.assertFalse(report.persisted_by_hub)
+
+    def test_cellular_respiration_knowledge_must_share_same_agent(self):
+        other = MINTRAAgent(FakeProvider())
+        other_knowledge = MintraCellularRespirationKnowledge(other)
+        with self.assertRaises(ValueError):
+            MintraCircuitHub(self.agent, cellular_respiration=other_knowledge)
+
+    def test_hub_routes_cellular_respiration_knowledge(self):
+        knowledge = MintraCellularRespirationKnowledge(self.agent)
+        hub = MintraCircuitHub(self.agent, cellular_respiration=knowledge)
+        report = hub.inspect()
+        self.assertIn("CELLULAR_RESPIRATION", report.connected_circuits)
+        self.assertTrue(report.cellular_respiration_knowledge_connected)
+        topics = hub.cellular_respiration_topics()
+        self.assertEqual(len(topics), 8)
+        found = hub.search_cellular_respiration("ATP synthase proton gradient")
+        self.assertTrue(found)
+        request = hub.prepare_cellular_respiration_request(
+            "Explain oxidative phosphorylation", topic_ids=["CELL_RESP_06"]
+        )
+        self.assertTrue(request.evidence)
+
+    def test_cellular_respiration_methods_require_configuration(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.cellular_respiration_topics()
 
     def test_time_circuit_must_share_same_agent(self):
         other = MINTRAAgent(FakeProvider())
