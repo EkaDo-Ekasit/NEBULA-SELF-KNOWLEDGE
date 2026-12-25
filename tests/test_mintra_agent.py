@@ -723,6 +723,7 @@ class MintraAgentTests(unittest.TestCase):
             "action_id": "action-fin-1", "scope": "finance",
             "action_type": "FINANCIAL_TRANSACTION", "impact": "CRITICAL",
             "reversible": False, "operation": "submit_payment",
+            "idempotency_key": "finance-action-fin-1",
         }
         policy = {
             "grant_id": "owner-grant-all-scopes", "grant_status": "ACTIVE",
@@ -785,6 +786,7 @@ class MintraAgentTests(unittest.TestCase):
             "action_id": "action-004", "scope": "mail",
             "action_type": "EXTERNAL_COMMUNICATION", "impact": "HIGH",
             "reversible": True, "operation": "send_message",
+            "idempotency_key": "mail-action-004",
         }
         policy = {
             "grant_status": "ACTIVE", "owner_authorized": True,
@@ -813,6 +815,111 @@ class MintraAgentTests(unittest.TestCase):
             "reversible": True, "operation": "execute",
         })
         self.assertEqual(result["decision"], "DENY_UNKNOWN_ACTION_TYPE")
+
+
+    def test_registered_action_connects_adapter_authority_and_audit_trail(self):
+        request = {
+            "action_id": "action-registered-001", "adapter_id": "github",
+            "scope": "github", "action_type": "REVERSIBLE_WRITE",
+            "impact": "MEDIUM", "reversible": True,
+            "operation": "create_review_branch", "idempotency_key": "idem-001",
+        }
+        policy = {
+            "grant_id": "owner-grant-all", "grant_status": "ACTIVE",
+            "owner_authorized": True, "authorized_scopes": ["*"],
+            "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "github", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True,
+            "supported_action_types": ["REVERSIBLE_WRITE"],
+            "evidence_status": "SOURCE_UNVERIFIED",
+        }]
+        result = MINTRAAgent.evaluate_registered_action(
+            request, policy, registry, recorded_at="2026-12-25T00:00:00+00:00"
+        )
+        self.assertEqual(
+            result["authority_decision"]["decision"], "ALLOW_AUTONOMOUS_EXECUTION"
+        )
+        self.assertEqual(result["adapter_registry_status"], "MATCHED_DECLARATION")
+        self.assertTrue(result["action_audit_trail"]["verification"]["valid"])
+        self.assertEqual(result["action_audit_trail"]["appended_count"], 1)
+        self.assertFalse(result["external_action_executed"])
+
+    def test_registered_action_blocks_missing_or_disabled_adapter(self):
+        request = {
+            "action_id": "action-registered-002", "adapter_id": "mail",
+            "scope": "mail", "action_type": "READ", "impact": "LOW",
+            "reversible": True, "operation": "list_messages",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        result = MINTRAAgent.evaluate_registered_action(
+            request, policy, [], recorded_at="2026-12-25T00:00:00+00:00"
+        )
+        self.assertEqual(result["adapter_registry_status"], "ADAPTER_NOT_REGISTERED")
+        self.assertEqual(
+            result["authority_decision"]["decision"], "BLOCK_ADAPTER_NOT_CONNECTED"
+        )
+
+    def test_registered_action_requires_exact_approval_and_audits_pending_decision(self):
+        request = {
+            "action_id": "action-registered-003", "adapter_id": "payments",
+            "scope": "finance", "action_type": "FINANCIAL_TRANSACTION",
+            "impact": "CRITICAL", "reversible": False, "operation": "submit_payment",
+            "idempotency_key": "payments-action-registered-003",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "payments", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True,
+            "supported_action_types": ["FINANCIAL_TRANSACTION"],
+        }]
+        result = MINTRAAgent.evaluate_registered_action(
+            request, policy, registry, recorded_at="2026-12-25T00:00:00+00:00"
+        )
+        self.assertEqual(
+            result["authority_decision"]["decision"],
+            "REQUIRE_ACTION_SPECIFIC_OWNER_APPROVAL",
+        )
+        self.assertTrue(result["action_audit_trail"]["verification"]["valid"])
+        self.assertFalse(result["external_action_executed"])
+
+    def test_action_audit_trail_detects_tampering_and_preserves_prior_entries(self):
+        record = {
+            "audit_id": "audit-001", "recorded_at": "2026-12-25T00:00:00+00:00",
+            "action_id": "action-001", "request_sha256": "abc",
+            "adapter_id": "github", "authority_decision": {"decision": "BLOCKED"},
+        }
+        first = MINTRAAgent.append_action_audit_trail([], [record])
+        prior = first["entries"]
+        second = MINTRAAgent.append_action_audit_trail(prior, [{
+            **record, "audit_id": "audit-002", "action_id": "action-002",
+        }])
+        self.assertEqual(len(prior), 1)
+        self.assertEqual(len(second["entries"]), 2)
+        self.assertTrue(second["verification"]["valid"])
+        tampered = [dict(item) for item in second["entries"]]
+        tampered[0]["action_id"] = "changed"
+        self.assertFalse(MINTRAAgent.verify_action_audit_trail(tampered)["valid"])
+
+    def test_registered_action_rejects_duplicate_adapter_registry_ids(self):
+        request = {
+            "action_id": "action-registered-004", "adapter_id": "github",
+            "scope": "github", "action_type": "READ", "impact": "LOW",
+            "reversible": True, "operation": "read_repo",
+        }
+        with self.assertRaises(ValueError):
+            MINTRAAgent.evaluate_registered_action(
+                request, {}, [
+                    {"adapter_id": "github"}, {"adapter_id": "github"}
+                ], recorded_at="2026-12-25T00:00:00+00:00"
+            )
 
 if __name__ == "__main__":
     unittest.main()
