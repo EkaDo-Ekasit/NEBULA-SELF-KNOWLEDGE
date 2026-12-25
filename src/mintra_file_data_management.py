@@ -119,6 +119,9 @@ class MintraFileDataManagementCircuit:
             raise TypeError("file provider did not return bytes")
         if len(content) > MAX_CONTENT_BYTES_TO_INDEX:
             raise ValueError("file exceeds the configured indexing read limit")
+        declared_size = metadata.get("size")
+        if declared_size is not None and declared_size != len(content):
+            raise ValueError("file size changed or does not match the provider metadata snapshot")
         digest = hashlib.sha256(content).hexdigest()
         entry = {
             "schema": SCHEMA,
