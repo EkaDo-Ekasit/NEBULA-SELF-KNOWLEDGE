@@ -59,12 +59,17 @@ class EvidenceItem:
     source_uri: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.evidence_id.strip():
-            raise ValueError("evidence_id is required")
-        if self.status not in EVIDENCE_STATUSES:
+        if not isinstance(self.evidence_id, str) or not self.evidence_id.strip() or len(self.evidence_id) > 512:
+            raise ValueError("evidence_id must be non-empty text within 512 characters")
+        if not isinstance(self.status, str) or self.status not in EVIDENCE_STATUSES:
             raise ValueError(f"unsupported evidence status: {self.status}")
-        if not self.summary.strip():
-            raise ValueError("evidence summary is required")
+        if not isinstance(self.summary, str) or not self.summary.strip() or len(self.summary) > 8000:
+            raise ValueError("evidence summary must be non-empty text within 8000 characters")
+        if self.source_uri is not None and (
+            not isinstance(self.source_uri, str) or not self.source_uri.strip()
+            or len(self.source_uri) > 2048
+        ):
+            raise ValueError("source_uri must be None or non-empty text within 2048 characters")
 
 
 @dataclass(frozen=True)
@@ -74,8 +79,23 @@ class MintraRequest:
     requested_action: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.message.strip():
-            raise ValueError("message must not be empty")
+        if not isinstance(self.message, str) or not self.message.strip() or len(self.message) > 20000:
+            raise ValueError("message must be non-empty text within 20000 characters")
+        if not isinstance(self.evidence, tuple) or any(
+            not isinstance(item, EvidenceItem) for item in self.evidence
+        ):
+            raise ValueError("evidence must be a tuple of EvidenceItem instances")
+        evidence_ids = [item.evidence_id for item in self.evidence]
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise ValueError("request evidence must not contain duplicate evidence_id values")
+        if len(self.evidence) > 100:
+            raise ValueError("request evidence must contain no more than 100 items")
+        if self.requested_action is not None and (
+            not isinstance(self.requested_action, str)
+            or not self.requested_action.strip()
+            or len(self.requested_action) > 256
+        ):
+            raise ValueError("requested_action must be None or non-empty text within 256 characters")
 
 
 
@@ -123,12 +143,19 @@ class MintraProviderOutput:
         if not isinstance(self.model_id, str) or not self.model_id.strip():
             raise ValueError("model_id is required")
         if not isinstance(self.cited_evidence_ids, tuple) or any(
-            not isinstance(item, str) or not item.strip()
+            not isinstance(item, str) or not item.strip() or len(item) > 512
             for item in self.cited_evidence_ids
         ):
-            raise ValueError("cited_evidence_ids must be a tuple of non-empty strings")
+            raise ValueError("cited_evidence_ids must be a tuple of non-empty strings within 512 characters")
+        if len(self.cited_evidence_ids) > 100:
+            raise ValueError("cited_evidence_ids must contain no more than 100 references")
         if len(set(self.cited_evidence_ids)) != len(self.cited_evidence_ids):
             raise ValueError("cited_evidence_ids must not contain duplicates")
+        if self.request_id is not None and (
+            not isinstance(self.request_id, str) or not self.request_id.strip()
+            or len(self.request_id) > 512
+        ):
+            raise ValueError("request_id must be None or non-empty text within 512 characters")
 
 
 @dataclass(frozen=True)
@@ -2434,6 +2461,10 @@ class MINTRAAgent:
         return analyze_repository_review_intuition(workflow)
 
     def process(self, request: MintraRequest) -> MintraResponse:
+        if not isinstance(request, MintraRequest):
+            raise TypeError("request must be a MintraRequest instance")
+        # Recheck the immutable request boundary before calling an injected provider.
+        request.__post_init__()
         evidence = self._evidence_payload(request.evidence)
         steps = (
             "CLASSIFY_REQUEST",
