@@ -214,3 +214,12 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - No concrete Gmail, Slack, GitHub, payment, or other provider adapter, credentials, tokens, or live connections are bundled. Host applications must inject separately authorized adapter implementations.
 - The adapter registry and live capability response are still declarations from the adapter boundary, not independent provider attestation.
 - Audit output remains in-memory; durable append-only persistence and external anchoring are not implemented.
+
+
+## MINTRA idempotency and replay protection
+
+- Before adapter inspection or execution, `execute_registered_action()` verifies the supplied action-audit chain and searches for a previously used action ID or adapter-scoped idempotency-key digest.
+- Replays are blocked before dispatch and recorded as `IDEMPOTENCY_REPLAY_BLOCKED`; only the SHA-256 digest is stored, never the raw key.
+- Reusing a key for a different action or payload under the same adapter is blocked.
+- The guard is sequential and in-memory. It is not atomic across concurrent workers and does not survive process restarts.
+- Production use requires durable atomic reservation/uniqueness at the execution boundary and provider-supported idempotency where available. A timeout or unknown outcome must be reconciled before a new operation is authorized.
