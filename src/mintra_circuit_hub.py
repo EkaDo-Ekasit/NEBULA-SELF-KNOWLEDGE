@@ -16,6 +16,7 @@ from src.mintra_external_first_search import MintraExternalFirstSearchCircuit
 from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
+from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class MintraCircuitHubResult:
     media_captured: bool
     persisted_by_hub: bool
     time_source_connected: bool
+    cellular_respiration_knowledge_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -50,6 +52,7 @@ class MintraCircuitHub:
         camera: MintraCameraCircuit | None = None,
         perception: MintraPerceptionCircuit | None = None,
         time: MintraTimeCircuit | None = None,
+        cellular_respiration: MintraCellularRespirationKnowledge | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -60,6 +63,7 @@ class MintraCircuitHub:
             "CAMERA": (camera, MintraCameraCircuit),
             "CROSS_MODAL": (perception, MintraPerceptionCircuit),
             "TIME": (time, MintraTimeCircuit),
+            "CELLULAR_RESPIRATION": (cellular_respiration, MintraCellularRespirationKnowledge),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -76,6 +80,7 @@ class MintraCircuitHub:
         self.camera_circuit = camera
         self.perception_circuit = perception
         self.time_circuit = time
+        self.cellular_respiration_knowledge = cellular_respiration
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -87,6 +92,7 @@ class MintraCircuitHub:
             ("CAMERA", self.camera_circuit),
             ("CROSS_MODAL", self.perception_circuit),
             ("TIME", self.time_circuit),
+            ("CELLULAR_RESPIRATION", self.cellular_respiration_knowledge),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -99,6 +105,7 @@ class MintraCircuitHub:
             media_captured=False,
             persisted_by_hub=False,
             time_source_connected=self.time_circuit is not None,
+            cellular_respiration_knowledge_connected=self.cellular_respiration_knowledge is not None,
         )
 
     def search(self, query: str, **authorization_and_query_options: Any):
@@ -144,3 +151,35 @@ class MintraCircuitHub:
         if self.time_circuit is None:
             raise RuntimeError("MINTRA time circuit is not configured")
         return self.time_circuit.assess_deadline(deadline, **options)
+
+    def cellular_respiration_topics(self):
+        """List the source-linked cellular respiration knowledge topics."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.list_topics()
+
+    def search_cellular_respiration(self, query: str):
+        """Search the local cellular respiration knowledge catalog."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.search_topics(query)
+
+    def prepare_cellular_respiration_request(self, question: str, *, topic_ids=None):
+        """Prepare an evidence-linked question for the shared MINTRAAgent."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.prepare_agent_request(
+            question, topic_ids=topic_ids
+        )
+
+    def ask_cellular_respiration(self, question: str, *, topic_ids=None):
+        """Route a biochemistry question to the same injected MINTRAAgent."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.ask(question, topic_ids=topic_ids)
+
+    def cellular_respiration_energy_balance(self):
+        """Return qualified ATP bookkeeping for complete aerobic glucose oxidation."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.energy_balance_per_glucose()
