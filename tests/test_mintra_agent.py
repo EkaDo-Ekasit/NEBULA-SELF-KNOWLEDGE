@@ -618,5 +618,82 @@ class MintraAgentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MINTRAAgent.build_evidence_gap_analysis({"schema": "unknown", "claims": []})
 
+
+    def test_autonomous_review_planner_maps_known_gaps_and_preserves_unknown(self):
+        gaps = {
+            "schema": "nebula.mintra_evidence_gap_analysis/1",
+            "gap_analysis_id": "gap-id",
+            "gap_records": [
+                {"claim_id": "claim-1", "gap_type": "MISSING_SOURCE_URI",
+                 "evidence_id": "source-a", "detail": "URI absent", "basis": "OBSERVED_TRACEABILITY"},
+                {"claim_id": "claim-1", "gap_type": "MISSING_REVIEW_RECORD",
+                 "evidence_id": "source-a", "detail": "No review", "basis": "OBSERVED_TRACEABILITY"},
+                {"claim_id": "claim-2", "gap_type": "UNSEEN_GAP_KIND",
+                 "evidence_id": None, "detail": "New gap", "basis": "SYNTHETIC_FIXTURE"},
+            ],
+        }
+        plan = MINTRAAgent.build_autonomous_review_plan(gaps)
+        self.assertEqual(plan["schema"], "nebula.mintra_autonomous_review_plan/1")
+        self.assertEqual(plan["task_count"], 3)
+        self.assertEqual(plan["tasks"][0]["priority"], "HIGH")
+        self.assertEqual(plan["tasks"][0]["task_type"], "REVIEW_UNCLASSIFIED_EVIDENCE_GAP")
+        self.assertIn("RECORD_SOURCE_URI", {item["task_type"] for item in plan["tasks"]})
+        self.assertIn("REVIEW_UNASSESSED_EVIDENCE", {item["task_type"] for item in plan["tasks"]})
+        self.assertTrue(all(item["execution_status"] == "NOT_EXECUTED" for item in plan["tasks"]))
+        self.assertTrue(all(item["assignment_status"] == "UNASSIGNED" for item in plan["tasks"]))
+        self.assertTrue(all(item["owner_approval_required"] for item in plan["tasks"]))
+        self.assertFalse(plan["execution_enabled"])
+        self.assertFalse(plan["external_actions_executed"])
+        self.assertFalse(plan["snapshots_written"])
+        self.assertFalse(plan["provider_invoked"])
+
+    def test_autonomous_review_planner_consolidates_duplicates_deterministically(self):
+        gap = {"claim_id": "claim-1", "gap_type": "MISSING_REVIEW_RECORD",
+               "evidence_id": "source-a", "detail": "Review needed",
+               "basis": "OBSERVED_TRACEABILITY"}
+        report = {"schema": "nebula.mintra_evidence_gap_analysis/1",
+                  "gap_analysis_id": "gap-id", "gap_records": [gap, gap]}
+        first = MINTRAAgent.build_autonomous_review_plan(report)
+        second = MINTRAAgent.build_autonomous_review_plan(report)
+        self.assertEqual(first["plan_id"], second["plan_id"])
+        self.assertEqual(first["tasks"], second["tasks"])
+        self.assertEqual(first["task_count"], 1)
+        self.assertEqual(first["tasks"][0]["occurrence_count"], 2)
+
+    def test_autonomous_review_planner_maps_all_declared_gap_types(self):
+        gap_types = [
+            "NO_EVIDENCE_REFERENCE_PATH", "UNKNOWN_EVIDENCE_REFERENCE",
+            "MISSING_SOURCE_URI", "MISSING_REVIEW_RECORD",
+            "REQUIRED_EVIDENCE_REFERENCE_MISSING",
+            "REQUIREMENT_REFERENCES_UNKNOWN_CLAIM",
+        ]
+        report = {
+            "schema": "nebula.mintra_evidence_gap_analysis/1",
+            "gap_records": [
+                {"claim_id": "claim-1", "gap_type": gap_type,
+                 "evidence_id": "source-x", "detail": None,
+                 "basis": "OPERATOR_SUPPLIED_REQUIREMENT"}
+                for gap_type in gap_types
+            ],
+        }
+        plan = MINTRAAgent.build_autonomous_review_plan(report)
+        self.assertEqual(plan["task_count"], len(gap_types))
+        self.assertNotIn("REVIEW_UNCLASSIFIED_EVIDENCE_GAP",
+                         {item["task_type"] for item in plan["tasks"]})
+
+    def test_autonomous_review_planner_empty_and_invalid_inputs(self):
+        empty = MINTRAAgent.build_autonomous_review_plan({
+            "schema": "nebula.mintra_evidence_gap_analysis/1", "gap_records": []
+        })
+        self.assertEqual(empty["status"], "NO_REVIEW_TASKS")
+        self.assertEqual(empty["task_count"], 0)
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_autonomous_review_plan({"schema": "unknown", "gap_records": []})
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_autonomous_review_plan({
+                "schema": "nebula.mintra_evidence_gap_analysis/1",
+                "gap_records": [{"gap_type": "", "claim_id": None, "evidence_id": None}]
+            })
+
 if __name__ == "__main__":
     unittest.main()
