@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 
@@ -61,7 +62,7 @@ class SqliteLearningLedger:
         return db
 
     def initialize(self) -> None:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS mintra_reviewed_experience_events (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,7 +117,7 @@ class SqliteLearningLedger:
         payload_json = _canonical(payload)
         feedback_id = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
 
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT event_sha256 FROM mintra_reviewed_experience_events WHERE feedback_id=?",
@@ -157,7 +158,7 @@ class SqliteLearningLedger:
         }
 
     def verify_chain(self) -> dict:
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT * FROM mintra_reviewed_experience_events ORDER BY sequence"
             ).fetchall()
@@ -190,7 +191,7 @@ class SqliteLearningLedger:
                 or not isinstance(minimum_observations, int)
                 or minimum_observations < 2):
             raise ValueError("minimum_observations must be an integer >= 2")
-        with self._connect() as db:
+        with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT payload_json FROM mintra_reviewed_experience_events ORDER BY sequence"
             ).fetchall()
