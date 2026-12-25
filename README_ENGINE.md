@@ -282,3 +282,14 @@ The durable execution ledger now stores non-executable recovery proposals in a s
 - Owner identity and authorization-reference authenticity are not verified by this module; supplied IDs and digests are declarations/references only.
 - Even a current `APPROVE` event always reports `retry_authorized=false` and `execution_enabled=false`. No adapter dispatch, retry, external action, merge, or deployment is implemented.
 - SQLite remains a single-host durable ledger, not a distributed multi-host approval service.
+
+
+## MINTRA injected owner-authorization verification boundary
+
+- `MINTRAAgent.record_verified_recovery_owner_decision()` requires an explicitly injected verifier and opaque authorization evidence.
+- The verifier must confirm the exact proposal ID, action ID, request SHA-256, principal, decision, approval scope, authorization-reference digest, and expiry before the decision is appended.
+- A missing, negative, or malformed verifier response fails closed; mismatched claims are rejected.
+- The authorization evidence itself is not persisted. The existing append-only owner-decision ledger remains the durable record.
+- The verifier is a host trust boundary. Production assurance requires a separately reviewed implementation with cryptographic signature validation, trusted issuer/audience, key rotation, revocation, expiry, and secure key custody.
+- Tests use a synthetic verifier fixture only; they do not demonstrate production authentication.
+- Verified approval still does not authorize retry, adapter dispatch, or execution. No concrete identity provider, credentials, network client, external action, merge, or deployment is included.
