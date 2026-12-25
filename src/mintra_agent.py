@@ -329,6 +329,48 @@ class MINTRAAgent:
             ],
         }
 
+    def run_repository_review(
+        self,
+        code_registry_records: list[dict],
+        repository_allowlist_records: list[dict] | None = None,
+    ) -> dict:
+        """Run the existing repository-inspection and review-planning circuits in sequence.
+
+        This is an in-memory orchestration boundary. It does not configure or call
+        a model provider, persist a queue, write snapshots, or execute review tasks.
+        """
+        report = self.inspect_repository(
+            code_registry_records=code_registry_records,
+            repository_allowlist_records=repository_allowlist_records,
+        )
+        review_plan = self.build_review_plan(report)
+        workflow_identity = {
+            "schema": "nebula.mintra_repository_review/1",
+            "intelligence_schema": report["schema"],
+            "review_plan_id": review_plan["plan_id"],
+            "source_record_count": report["source_record_count"],
+        }
+        canonical = json.dumps(
+            workflow_identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return {
+            **workflow_identity,
+            "workflow_id": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "status": review_plan["status"],
+            "intelligence_report": report,
+            "review_plan": review_plan,
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "snapshots_written": False,
+            "provider_invoked": False,
+            "limitations": [
+                "The workflow composes existing static-analysis and review-planning circuits; it does not add runtime discovery.",
+                "Review tasks are recommendations only and remain NOT_EXECUTED pending owner approval.",
+                "Workflow identifiers provide deterministic identity for identical inputs, not source authenticity.",
+                "No model provider, filesystem, network, GitHub API, or external executor is invoked.",
+            ],
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
