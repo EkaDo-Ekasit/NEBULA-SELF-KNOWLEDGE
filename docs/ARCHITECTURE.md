@@ -136,3 +136,14 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Each catalog item records the claim IDs and observation directions that reference it.
 - These are review cues only: URI presence is not source verification; unused or reused evidence is not automatically invalid.
 - No URL fetching, evidence weighting, confidence scoring, truth determination, persistence, or external action is introduced.
+
+
+## MINTRA Evidence Review Trail
+
+- `append_evidence_review_trail()` extends a supplied trail with structured review entries; prior entries are copied and retained in order.
+- Each entry contains a sequence number, previous-entry SHA-256 link, and SHA-256 digest over canonical JSON content.
+- `verify_evidence_review_trail()` checks schema, sequence, unique review IDs, entry digests, and chain continuity.
+- Review outcomes are explicit categorical labels; no confidence score or source-truth verdict is produced.
+- Timestamps must be ISO-8601 and timezone-aware.
+- The trail is in-memory only. No file, JSONL snapshot, GitHub write, provider, network, or external action is invoked.
+- Hash chaining is not reviewer authentication or source verification. Without a trusted external anchor, a fully recomputed chain cannot prove that prior history was not replaced.

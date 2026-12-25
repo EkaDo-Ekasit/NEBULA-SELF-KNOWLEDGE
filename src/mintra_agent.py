@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
+from datetime import datetime
 from typing import Protocol, Sequence
 
 
@@ -621,6 +622,162 @@ class MINTRAAgent:
             **payload,
             "consensus_id": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             "consensus_id_semantics": "DETERMINISTIC_CONTENT_IDENTIFIER_NOT_AUTHENTICITY_PROOF",
+        }
+
+    @staticmethod
+    def _review_entry_hash(entry: dict) -> str:
+        """Hash canonical review-entry content, excluding the entry_hash field."""
+        payload = {key: value for key, value in entry.items() if key != "entry_hash"}
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def verify_evidence_review_trail(cls, entries: list[dict]) -> dict:
+        """Verify sequence and hash-chain continuity; this does not authenticate reviewers."""
+        if not isinstance(entries, list):
+            return {
+                "valid": False, "entry_count": 0, "failure_index": None,
+                "failure_reason": "TRAIL_MUST_BE_A_LIST",
+            }
+        previous_hash = "GENESIS"
+        seen_review_ids = set()
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                return {
+                    "valid": False, "entry_count": len(entries), "failure_index": index,
+                    "failure_reason": "ENTRY_MUST_BE_AN_OBJECT",
+                }
+            if entry.get("schema") != "nebula.mintra_evidence_review_entry/1":
+                reason = "UNSUPPORTED_ENTRY_SCHEMA"
+            elif entry.get("sequence") != index + 1:
+                reason = "INVALID_SEQUENCE"
+            elif entry.get("previous_entry_hash") != previous_hash:
+                reason = "BROKEN_PREVIOUS_HASH_LINK"
+            elif not isinstance(entry.get("review_id"), str) or not entry["review_id"].strip():
+                reason = "INVALID_REVIEW_ID"
+            elif entry["review_id"] in seen_review_ids:
+                reason = "DUPLICATE_REVIEW_ID"
+            else:
+                try:
+                    expected_hash = cls._review_entry_hash(entry)
+                except (TypeError, ValueError):
+                    reason = "ENTRY_NOT_CANONICAL_JSON"
+                else:
+                    if entry.get("entry_hash") != expected_hash:
+                        reason = "ENTRY_HASH_MISMATCH"
+                    else:
+                        reason = None
+            if reason:
+                return {
+                    "valid": False, "entry_count": len(entries), "failure_index": index,
+                    "failure_reason": reason, "last_valid_entry_hash": previous_hash,
+                }
+            seen_review_ids.add(entry["review_id"])
+            previous_hash = entry["entry_hash"]
+        return {
+            "valid": True,
+            "entry_count": len(entries),
+            "failure_index": None,
+            "failure_reason": None,
+            "final_entry_hash": previous_hash,
+            "integrity_scope": "CANONICAL_CONTENT_AND_CHAIN_CONTINUITY_ONLY",
+            "reviewer_authentication": "NOT_PERFORMED",
+            "external_anchor_verification": "NOT_PERFORMED",
+        }
+
+    @classmethod
+    def append_evidence_review_trail(
+        cls,
+        existing_entries: list[dict],
+        new_reviews: list[dict],
+    ) -> dict:
+        """Return a new hash-chained trail without modifying the supplied prior entries.
+
+        This is an in-memory append operation. Durable append-only storage and
+        reviewer identity verification are outside this module's scope.
+        """
+        if not isinstance(existing_entries, list) or not isinstance(new_reviews, list):
+            raise ValueError("existing_entries and new_reviews must be lists")
+        prior = cls.verify_evidence_review_trail(existing_entries)
+        if not prior["valid"]:
+            raise ValueError(
+                f"existing evidence review trail is invalid at index "
+                f"{prior['failure_index']}: {prior['failure_reason']}"
+            )
+        # JSON round-trip creates detached copies and rejects non-JSON data.
+        try:
+            trail = json.loads(json.dumps(
+                existing_entries, ensure_ascii=False, allow_nan=False
+            ))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("existing trail must contain JSON-compatible values") from exc
+
+        seen_ids = {entry["review_id"] for entry in trail}
+        previous_hash = prior["final_entry_hash"]
+        accepted_statuses = {
+            "REFERENCE_CHECKED",
+            "SOURCE_CHECK_REQUIRED",
+            "SOURCE_UNAVAILABLE",
+            "DISPUTED",
+            "NOT_ASSESSED",
+        }
+        appended = []
+        for review in new_reviews:
+            if not isinstance(review, dict):
+                raise ValueError("each review must be an object")
+            required = (
+                "review_id", "evidence_id", "reviewer_id", "reviewed_at",
+                "review_status", "review_note",
+            )
+            if any(key not in review for key in required):
+                raise ValueError("each review requires review_id, evidence_id, reviewer_id, reviewed_at, review_status, and review_note")
+            for key in ("review_id", "evidence_id", "reviewer_id", "review_note"):
+                if not isinstance(review[key], str) or not review[key].strip():
+                    raise ValueError(f"{key} must be a non-empty string")
+            if review["review_id"] in seen_ids:
+                raise ValueError(f"duplicate review_id: {review['review_id']}")
+            if review["review_status"] not in accepted_statuses:
+                raise ValueError(f"unsupported review_status: {review['review_status']}")
+            reviewed_at = review["reviewed_at"]
+            if not isinstance(reviewed_at, str):
+                raise ValueError("reviewed_at must be an ISO-8601 timestamp")
+            try:
+                parsed_time = datetime.fromisoformat(reviewed_at.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("reviewed_at must be an ISO-8601 timestamp") from exc
+            if parsed_time.tzinfo is None or parsed_time.utcoffset() is None:
+                raise ValueError("reviewed_at must include a timezone offset")
+
+            entry = {
+                "schema": "nebula.mintra_evidence_review_entry/1",
+                "sequence": len(trail) + 1,
+                "review_id": review["review_id"],
+                "evidence_id": review["evidence_id"],
+                "reviewer_id": review["reviewer_id"],
+                "reviewed_at": reviewed_at,
+                "review_status": review["review_status"],
+                "review_note": review["review_note"],
+                "previous_entry_hash": previous_hash,
+            }
+            entry["entry_hash"] = cls._review_entry_hash(entry)
+            trail.append(entry)
+            appended.append(entry)
+            seen_ids.add(review["review_id"])
+            previous_hash = entry["entry_hash"]
+
+        return {
+            "schema": "nebula.mintra_evidence_review_trail/1",
+            "entries": trail,
+            "appended_count": len(appended),
+            "appended_entries": appended,
+            "verification": cls.verify_evidence_review_trail(trail),
+            "persistence": "NOT_PERFORMED_IN_MEMORY_RESULT_ONLY",
+            "reviewer_authentication": "NOT_PERFORMED",
+            "external_anchor_verification": "NOT_PERFORMED",
+            "external_actions_executed": False,
+            "snapshots_written": False,
         }
 
     def process(self, request: MintraRequest) -> MintraResponse:

@@ -166,3 +166,28 @@ Each observation requires a unique observation ID, a claim ID, one exact proposi
 The existing evidence consensus output now includes evidence_coverage. It reports catalog items not referenced by any observation, unknown reference IDs, catalog entries without a source URI, and evidence IDs reused across multiple claims. It also lists the claims and observation directions associated with each catalog item.
 
 These are review cues, not quality scores: an unused source may still be relevant, a source reused across claims may be legitimate, and a URI does not prove authenticity or claim support. The audit is deterministic, in-memory, and read-only; it does not fetch URLs or change evidence status.
+
+
+### MINTRA Evidence Review Trail
+
+The existing MINTRA agent can append structured review records to an in-memory evidence review trail:
+
+```python
+from src.mintra_agent import MINTRAAgent
+
+review = {
+    "review_id": "review-001",
+    "evidence_id": "source-001",
+    "reviewer_id": "operator-identifier",
+    "reviewed_at": "2026-12-25T10:00:00+07:00",
+    "review_status": "REFERENCE_CHECKED",
+    "review_note": "Reference ID exists in the supplied evidence catalog.",
+}
+trail = MINTRAAgent.append_evidence_review_trail([], [review])
+check = MINTRAAgent.verify_evidence_review_trail(trail["entries"])
+print(check)
+```
+
+Each entry includes a sequence number, previous-entry hash, and SHA-256 digest of canonical JSON content. Verification checks the entry content, sequence, and chain links. Supported review statuses are `REFERENCE_CHECKED`, `SOURCE_CHECK_REQUIRED`, `SOURCE_UNAVAILABLE`, `DISPUTED`, and `NOT_ASSESSED`. Timestamps must be ISO-8601 with a timezone.
+
+The trail is returned in memory only; no file or GitHub snapshot is written. Hash chaining can reveal changes relative to a trusted prior digest, but does not authenticate reviewer identity, prove source authenticity, or prevent an attacker from recomputing the entire chain. Durable append-only storage and external anchoring require a separately authorized system.
