@@ -131,7 +131,7 @@ class MintraSearchLearningLoopTests(unittest.TestCase):
         self.assertEqual(self.events, [])
 
     def test_learning_feedback_requires_explicit_review_and_evidence(self):
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(ValueError):
             self.loop.record_reviewed_outcome(
                 self.plan, source_id="provider-a",
                 outcome="CONFIRMED_USEFUL", evidence_ids=[],

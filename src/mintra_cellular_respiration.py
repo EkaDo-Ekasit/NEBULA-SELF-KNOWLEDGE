@@ -156,7 +156,7 @@ TOPICS = (
         ("Pyruvate or a derivative", "NADH", "NAD+ regeneration pathway"),
         ("Lactate in lactic fermentation, or ethanol and CO2 in alcoholic fermentation", "Regenerated NAD+"),
         ("Lactate dehydrogenase", "Alcohol dehydrogenase", "NADH", "NAD+"),
-        ("OPENSTAX_BIOLOGY_2E_CH7_SUMMARY"),
+        ("OPENSTAX_BIOLOGY_2E_CH7_SUMMARY",),
         ("Glycolysis can proceed without oxygen if NAD+ is regenerated.", "Fermentation is not identical to anaerobic respiration, which uses an electron transport chain with a terminal electron acceptor other than oxygen."),
     ),
 )

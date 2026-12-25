@@ -100,7 +100,7 @@ def assess_evidence_lineage(
         bindings_by_id[evidence_id] = registry_path
 
     results = []
-    for evidence_id in sorted(ids):
+    for evidence_id in ids:
         registry_path = bindings_by_id.get(evidence_id)
         if registry_path is None:
             status = "NO_EXPLICIT_REGISTRY_BINDING"

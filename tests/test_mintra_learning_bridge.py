@@ -86,7 +86,7 @@ class ReviewedIntuitionLearningBridgeTests(unittest.TestCase):
 
     def test_assessment_decision_mismatch_fails_before_ledger_write(self):
         assessment = self.assessment(8)
-        assessment["decision"] = "MONITOR"
+        assessment["decision"] = "HOLD_AND_ESCALATE"
         with self.assertRaisesRegex(ValueError, "decision"):
             record_reviewed_intuition_outcome(
                 self.agent, assessment, outcome="CONFIRMED_USEFUL",

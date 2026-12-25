@@ -91,7 +91,7 @@ class MintraExternalFirstSearchCircuitTests(unittest.TestCase):
         self.assertIn("[EXTERNAL]", message)
         self.assertIn("[INTERNAL]", message)
         self.assertEqual(len(evidence), 2)
-        self.assertTrue(all(item.status == "SOURCE_UNVERIFIED" for item in evidence))
+        self.assertTrue(all(item["status"] == "SOURCE_UNVERIFIED" for item in evidence))
 
     def test_external_failure_is_recorded_before_internal_search(self):
         events = []
