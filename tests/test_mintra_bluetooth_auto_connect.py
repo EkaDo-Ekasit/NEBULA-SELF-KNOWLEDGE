@@ -115,7 +115,7 @@ class MintraBluetoothAutoConnectTests(unittest.TestCase):
         report = self.circuit.inspect()
         self.assertTrue(report["requires_existing_os_bond"])
         self.assertFalse(report["initiates_pairing"])
-        self.assertEqual(self.adapter.scans, [] if False else 0)
+        self.assertEqual(self.adapter.scans, 0)
 
 
 if __name__ == "__main__":
