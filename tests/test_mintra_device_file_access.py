@@ -93,6 +93,43 @@ class DeviceFileAccessTests(unittest.TestCase):
         self.assertTrue(hub.inspect().device_file_access_circuit_connected)
         self.assertEqual(hub.inspect_device_file_access()["provider_count"], 2)
 
+
+    def test_file_handles_are_opaque_and_not_provider_file_ids(self):
+        result = self.circuit.list_files(
+            provider_id="android-saf", scope_id="picked-folder",
+            user_authorized=True,
+        )
+        token = result["files"][0]["access_token"]
+        self.assertNotEqual(token, "android-saf::doc-1")
+        self.assertNotIn("doc-1", token)
+
+    def test_scope_revocation_invalidates_only_matching_handles(self):
+        first = self.circuit.list_files(
+            provider_id="android-saf", scope_id="picked-folder",
+            user_authorized=True,
+        )["files"][0]["access_token"]
+        other = self.circuit.list_files(
+            provider_id="android-saf", scope_id="another-folder",
+            user_authorized=True,
+        )["files"][0]["access_token"]
+        revoked = self.circuit.revoke_scope(
+            provider_id="android-saf", scope_id="picked-folder",
+            user_authorized=True,
+        )
+        self.assertEqual(revoked["revoked_handle_count"], 1)
+        with self.assertRaises(LookupError):
+            self.circuit.read_file(access_token=first, user_authorized=True)
+        self.assertEqual(
+            self.circuit.read_file(access_token=other, user_authorized=True)["content"],
+            b"data",
+        )
+
+    def test_scope_revocation_requires_authorization(self):
+        with self.assertRaises(PermissionError):
+            self.circuit.revoke_scope(
+                provider_id="android-saf", scope_id="picked-folder"
+            )
+
     def test_inspection_discloses_platform_and_permission_boundaries(self):
         report = self.circuit.inspect()
         self.assertTrue(report["read_only"])
