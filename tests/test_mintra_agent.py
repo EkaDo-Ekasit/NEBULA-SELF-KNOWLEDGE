@@ -6,6 +6,7 @@ from src.mintra_agent import (
     MINTRA_IDENTITY,
     EvidenceItem,
     MintraRequest,
+    MintraProviderOutput,
     identity_manifest,
 )
 
@@ -57,6 +58,44 @@ class MintraAgentTests(unittest.TestCase):
         self.assertEqual(result.status, "MODEL_OUTPUT_REQUIRES_EVIDENCE_REVIEW")
         self.assertEqual(len(provider.calls), 1)
         self.assertIn("MINTRA", provider.calls[0]["system_prompt"])
+
+    def test_structured_provider_output_checks_evidence_reference_ids(self):
+        evidence = EvidenceItem("source-001", "SOURCE_VERIFIED", "Observed source bytes")
+        provider = FakeProvider(MintraProviderOutput(
+            text="A claim with a supplied reference.",
+            provider_id="test-provider",
+            model_id="test-model",
+            cited_evidence_ids=("source-001",),
+            request_id="request-001",
+        ))
+        result = MINTRAAgent(provider).process(MintraRequest("Analyze", (evidence,)))
+        self.assertEqual(result.provider_metadata["provider_id"], "test-provider")
+        self.assertEqual(result.evidence_review["citation_reference_status"], "REFERENCES_MATCH_INPUT")
+        self.assertEqual(result.evidence_review["matched_evidence_ids"], ["source-001"])
+        self.assertEqual(result.evidence_review["source_verification"], "NOT_PERFORMED")
+
+    def test_structured_provider_output_flags_unknown_evidence_ids(self):
+        provider = FakeProvider(MintraProviderOutput(
+            text="An unsupported reference was returned.",
+            provider_id="test-provider",
+            model_id="test-model",
+            cited_evidence_ids=("missing-source",),
+        ))
+        result = MINTRAAgent(provider).process(MintraRequest("Analyze"))
+        self.assertEqual(result.evidence_review["citation_reference_status"], "UNKNOWN_REFERENCES_PRESENT")
+        self.assertEqual(result.evidence_review["unknown_evidence_ids"], ["missing-source"])
+
+    def test_plain_text_provider_output_is_explicitly_unreferenced(self):
+        result = MINTRAAgent(FakeProvider("Plain answer")).process(MintraRequest("Analyze"))
+        self.assertEqual(result.evidence_review["citation_reference_status"], "NOT_PROVIDED_BY_PROVIDER")
+        self.assertIsNone(result.provider_metadata)
+
+    def test_structured_provider_output_rejects_duplicate_reference_ids(self):
+        with self.assertRaises(ValueError):
+            MintraProviderOutput(
+                text="Answer", provider_id="provider", model_id="model",
+                cited_evidence_ids=("source-1", "source-1"),
+            )
 
     def test_requested_action_is_never_executed(self):
         provider = FakeProvider()
