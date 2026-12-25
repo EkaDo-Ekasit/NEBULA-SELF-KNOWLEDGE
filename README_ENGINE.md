@@ -205,3 +205,19 @@ Traceability status describes the completeness of identifier paths only. A revie
 `MINTRAAgent.build_evidence_gap_analysis()` consumes the existing claim traceability report and identifies observable reference-path gaps: claims with no evidence path, unknown evidence IDs, catalog records without source URIs, and evidence without review records. Operators may optionally supply `required_evidence_ids_by_claim`; those requirements are labeled as operator-supplied and are never inferred by MINTRA.
 
 Gap records are not truth judgments, evidence-quality scores, or assertions that a particular source is scientifically or legally required. The analysis is deterministic, in-memory, and read-only. It does not fetch URLs, invoke a provider, persist data, or execute external actions.
+
+
+### MINTRA Autonomous Review Planner
+
+`MINTRAAgent.build_autonomous_review_plan()` converts the existing evidence-gap analysis records into a deterministic, prioritized review queue. It maps known gap types to bounded review instructions, preserves unknown types for manual review, and consolidates identical records without silently dropping their occurrence count.
+
+“Autonomous” refers only to organizing supplied records. Tasks remain `NOT_EXECUTED` and `UNASSIGNED`, require owner approval, and are never sent to an executor. Priority is review ordering, not a risk or confidence score. The planner is in-memory and read-only; it does not fetch sources, invoke a provider, persist a queue, or perform external actions.
+
+
+### MINTRA scoped external-action authority evaluation
+
+The existing MINTRAAgent.evaluate_external_action_authority() evaluates a structured action request against an explicit owner-authority policy and adapter capability declaration. An owner may grant all named system scopes with authorized_scopes=["*"] and allowed_action_types=["*"]; this does not mean every connected service is actually available.
+
+The evaluator checks active owner authority, scope, action type, adapter connection and declared permissions, adapter-supported action types, and an idempotency key for writes. External communication, financial transactions, irreversible deletion, deployment, security-permission changes, high/critical impact, and non-reversible actions require approval bound to the exact canonical request digest. A broad grant cannot bypass this gate.
+
+The method returns a deterministic decision record only. Even ALLOW_AUTONOMOUS_EXECUTION means eligible for a separately implemented executor; it does not execute the action, connect a service, persist an audit log, or prove the adapter's permission declaration. No credentials or service tokens are stored in this module.

@@ -1124,6 +1124,271 @@ class MINTRAAgent:
             "gap_analysis_id_semantics": "DETERMINISTIC_CONTENT_IDENTIFIER_NOT_AUTHENTICITY_PROOF",
         }
 
+
+    @staticmethod
+    def build_autonomous_review_plan(gap_analysis: dict) -> dict:
+        """Prioritize evidence-gap review recommendations without executing them.
+
+        "Autonomous" describes deterministic plan construction only. Every task
+        remains unassigned and NOT_EXECUTED until separately approved by an owner.
+        Unknown gap types are retained for manual review rather than discarded.
+        """
+        if not isinstance(gap_analysis, dict):
+            raise ValueError("gap_analysis must be an object")
+        if gap_analysis.get("schema") != "nebula.mintra_evidence_gap_analysis/1":
+            raise ValueError("unsupported MINTRA evidence gap analysis schema")
+        gap_records = gap_analysis.get("gap_records")
+        if not isinstance(gap_records, list) or any(
+            not isinstance(item, dict) for item in gap_records
+        ):
+            raise ValueError("gap_records must be a list of objects")
+
+        task_specs = {
+            "NO_EVIDENCE_REFERENCE_PATH": (
+                "IDENTIFY_EVIDENCE_REFERENCE", "HIGH",
+                "Identify whether a relevant evidence reference exists; do not invent a source."
+            ),
+            "UNKNOWN_EVIDENCE_REFERENCE": (
+                "RESOLVE_UNKNOWN_EVIDENCE_REFERENCE", "HIGH",
+                "Check the supplied catalog and source record for this unresolved evidence ID."
+            ),
+            "REQUIRED_EVIDENCE_REFERENCE_MISSING": (
+                "LOCATE_OPERATOR_REQUIRED_EVIDENCE_REFERENCE", "HIGH",
+                "Review the operator-supplied requirement and locate its referenced evidence."
+            ),
+            "REQUIREMENT_REFERENCES_UNKNOWN_CLAIM": (
+                "REVIEW_REQUIREMENT_CLAIM_MAPPING", "HIGH",
+                "Check the operator-supplied requirement-to-claim mapping."
+            ),
+            "MISSING_SOURCE_URI": (
+                "RECORD_SOURCE_URI", "MEDIUM",
+                "Review the source record and add its URI only when supported by source material."
+            ),
+            "MISSING_REVIEW_RECORD": (
+                "REVIEW_UNASSESSED_EVIDENCE", "MEDIUM",
+                "Review the evidence reference and prepare an explicit review record."
+            ),
+        }
+        priorities = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+        grouped = {}
+        for gap in gap_records:
+            gap_type = gap.get("gap_type")
+            if not isinstance(gap_type, str) or not gap_type.strip():
+                raise ValueError("each gap record requires a non-empty gap_type")
+            claim_id = gap.get("claim_id")
+            evidence_id = gap.get("evidence_id")
+            for field_name, value in (("claim_id", claim_id), ("evidence_id", evidence_id)):
+                if value is not None and (not isinstance(value, str) or not value.strip()):
+                    raise ValueError(f"{field_name} must be null or a non-empty string")
+            detail = gap.get("detail")
+            if detail is not None and not isinstance(detail, str):
+                raise ValueError("gap detail must be a string or null")
+            if gap_type in task_specs:
+                task_type, priority, instruction = task_specs[gap_type]
+            else:
+                task_type, priority, instruction = (
+                    "REVIEW_UNCLASSIFIED_EVIDENCE_GAP", "HIGH",
+                    "Manually inspect this unclassified evidence gap before determining an appropriate next step."
+                )
+            identity = {
+                "task_type": task_type,
+                "gap_type": gap_type,
+                "claim_id": claim_id,
+                "evidence_id": evidence_id,
+                "priority": priority,
+                "instruction": instruction,
+                "basis": gap.get("basis"),
+            }
+            canonical = json.dumps(
+                identity, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False
+            )
+            key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            if key not in grouped:
+                grouped[key] = {
+                    **identity,
+                    "task_id": key,
+                    "source_gap_details": [],
+                    "occurrence_count": 0,
+                }
+            grouped[key]["occurrence_count"] += 1
+            if detail and detail not in grouped[key]["source_gap_details"]:
+                grouped[key]["source_gap_details"].append(detail)
+
+        tasks = list(grouped.values())
+        tasks.sort(key=lambda item: (
+            priorities[item["priority"]], item["task_type"],
+            item["claim_id"] or "", item["evidence_id"] or "", item["task_id"]
+        ))
+        plan_identity = {
+            "schema": "nebula.mintra_autonomous_review_plan/1",
+            "source_gap_analysis_id": gap_analysis.get("gap_analysis_id"),
+            "source_gap_analysis_schema": gap_analysis["schema"],
+            "tasks": [item["task_id"] for item in tasks],
+        }
+        canonical_plan = json.dumps(
+            plan_identity, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        for task in tasks:
+            task["source_gap_details"].sort()
+            task["execution_status"] = "NOT_EXECUTED"
+            task["assignment_status"] = "UNASSIGNED"
+            task["owner_approval_required"] = True
+        return {
+            **plan_identity,
+            "plan_id": hashlib.sha256(canonical_plan.encode("utf-8")).hexdigest(),
+            "status": "REVIEW_REQUIRED" if tasks else "NO_REVIEW_TASKS",
+            "task_count": len(tasks),
+            "tasks": tasks,
+            "priority_semantics": "REVIEW_ORDER_ONLY_NOT_RISK_OR_CONFIDENCE_SCORE",
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "snapshots_written": False,
+            "provider_invoked": False,
+            "limitations": [
+                "Plan construction is deterministic and autonomous only in the sense of organizing supplied gap records.",
+                "Duplicate identical gap records are consolidated into one task with an occurrence count.",
+                "Unknown gap types remain visible as high-priority manual-review tasks.",
+                "Task and plan SHA-256 identifiers are content identifiers, not authenticity proofs.",
+                "Tasks are not assigned, persisted, fetched, sent, or executed; owner approval and a separately authorized executor are required.",
+                "No truth verdict, evidence-quality score, source retrieval, network, provider, or external action is performed.",
+            ],
+        }
+
+
+    @staticmethod
+    def evaluate_external_action_authority(
+        action_request: dict,
+        authority_policy: dict | None = None,
+        adapter_capability: dict | None = None,
+        action_approval: dict | None = None,
+    ) -> dict:
+        """Evaluate whether a requested external action is eligible to proceed.
+
+        This is a policy decision only. It never invokes an adapter or executes
+        the requested action. Broad system scopes do not bypass action-specific
+        approval for high-impact or irreversible operations.
+        """
+        if not isinstance(action_request, dict):
+            raise ValueError("action_request must be an object")
+        required = ("action_id", "scope", "action_type", "impact", "reversible", "operation")
+        for key in required:
+            if key not in action_request:
+                raise ValueError(f"action_request requires {key}")
+        for key in ("action_id", "scope", "action_type", "impact", "operation"):
+            value = action_request[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{key} must be a non-empty string")
+        if not isinstance(action_request["reversible"], bool):
+            raise ValueError("reversible must be a boolean")
+
+        action_types = {
+            "READ", "REVERSIBLE_WRITE", "EXTERNAL_COMMUNICATION",
+            "FINANCIAL_TRANSACTION", "IRREVERSIBLE_DELETE", "DEPLOYMENT",
+            "SECURITY_PERMISSION_CHANGE",
+        }
+        impacts = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+        action_type = action_request["action_type"]
+        impact = action_request["impact"]
+        decision = (
+            "DENY_UNKNOWN_ACTION_TYPE" if action_type not in action_types
+            else "DENY_UNKNOWN_IMPACT_CLASS" if impact not in impacts
+            else None
+        )
+
+        canonical_request = json.dumps(
+            action_request, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        request_sha256 = hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()
+        policy = authority_policy if isinstance(authority_policy, dict) else {}
+        adapter = adapter_capability if isinstance(adapter_capability, dict) else {}
+        scopes = policy.get("authorized_scopes", [])
+        allowed_types = policy.get("allowed_action_types", [])
+        if not isinstance(scopes, list) or any(not isinstance(x, str) for x in scopes):
+            raise ValueError("authority_policy.authorized_scopes must be a list of strings")
+        if not isinstance(allowed_types, list) or any(not isinstance(x, str) for x in allowed_types):
+            raise ValueError("authority_policy.allowed_action_types must be a list of strings")
+
+        if decision is None:
+            if policy.get("grant_status") != "ACTIVE" or policy.get("owner_authorized") is not True:
+                decision = "DENY_NO_ACTIVE_OWNER_AUTHORITY"
+            elif action_request["scope"] not in scopes and "*" not in scopes:
+                decision = "DENY_SCOPE_NOT_AUTHORIZED"
+            elif action_type not in allowed_types and "*" not in allowed_types:
+                decision = "DENY_ACTION_TYPE_NOT_AUTHORIZED"
+            elif adapter.get("connected") is not True:
+                decision = "BLOCK_ADAPTER_NOT_CONNECTED"
+            elif adapter.get("permission_verified") is not True:
+                decision = "BLOCK_ADAPTER_PERMISSION_NOT_VERIFIED"
+            else:
+                supported = adapter.get("supported_action_types", [])
+                if not isinstance(supported, list) or any(not isinstance(x, str) for x in supported):
+                    raise ValueError("adapter_capability.supported_action_types must be a list of strings")
+                if action_type not in supported and "*" not in supported:
+                    decision = "BLOCK_ACTION_NOT_SUPPORTED_BY_ADAPTER"
+                elif action_type != "READ" and not (
+                    isinstance(action_request.get("idempotency_key"), str)
+                    and action_request["idempotency_key"].strip()
+                ):
+                    decision = "BLOCK_WRITE_REQUIRES_IDEMPOTENCY_KEY"
+
+        protected_types = {
+            "EXTERNAL_COMMUNICATION", "FINANCIAL_TRANSACTION",
+            "IRREVERSIBLE_DELETE", "DEPLOYMENT", "SECURITY_PERMISSION_CHANGE",
+        }
+        requires_specific_approval = (
+            action_type in protected_types
+            or impact in {"HIGH", "CRITICAL"}
+            or action_request["reversible"] is False
+        )
+        if decision is None and requires_specific_approval:
+            approved = (
+                isinstance(action_approval, dict)
+                and action_approval.get("approved") is True
+                and action_approval.get("action_id") == action_request["action_id"]
+                and action_approval.get("request_sha256") == request_sha256
+                and isinstance(action_approval.get("approval_reference"), str)
+                and bool(action_approval["approval_reference"].strip())
+            )
+            decision = (
+                "ALLOW_AFTER_ACTION_SPECIFIC_APPROVAL"
+                if approved else "REQUIRE_ACTION_SPECIFIC_OWNER_APPROVAL"
+            )
+        elif decision is None:
+            decision = "ALLOW_AUTONOMOUS_EXECUTION"
+
+        decision_record = {
+            "schema": "nebula.mintra_action_authority_decision/1",
+            "action_id": action_request["action_id"],
+            "request_sha256": request_sha256,
+            "scope": action_request["scope"],
+            "action_type": action_type,
+            "impact": impact,
+            "decision": decision,
+            "requires_action_specific_approval": requires_specific_approval,
+            "policy_grant_id": policy.get("grant_id"),
+            "adapter_id": adapter.get("adapter_id"),
+            "execution_performed": False,
+            "external_action_executed": False,
+            "audit_persistence_performed": False,
+            "limitations": [
+                "This method evaluates policy only; it does not call an adapter or execute an action.",
+                "Adapter connection and permission fields are declarations supplied by the integration and are not independently audited here.",
+                "A broad owner grant does not bypass action-specific approval for protected or irreversible actions.",
+                "The request digest identifies canonical request data; it is not an authenticity proof or a durable audit anchor.",
+            ],
+        }
+        canonical_decision = json.dumps(
+            decision_record, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        decision_record["decision_id"] = hashlib.sha256(
+            canonical_decision.encode("utf-8")
+        ).hexdigest()
+        return decision_record
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (

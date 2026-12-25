@@ -618,5 +618,201 @@ class MintraAgentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MINTRAAgent.build_evidence_gap_analysis({"schema": "unknown", "claims": []})
 
+
+    def test_autonomous_review_planner_maps_known_gaps_and_preserves_unknown(self):
+        gaps = {
+            "schema": "nebula.mintra_evidence_gap_analysis/1",
+            "gap_analysis_id": "gap-id",
+            "gap_records": [
+                {"claim_id": "claim-1", "gap_type": "MISSING_SOURCE_URI",
+                 "evidence_id": "source-a", "detail": "URI absent", "basis": "OBSERVED_TRACEABILITY"},
+                {"claim_id": "claim-1", "gap_type": "MISSING_REVIEW_RECORD",
+                 "evidence_id": "source-a", "detail": "No review", "basis": "OBSERVED_TRACEABILITY"},
+                {"claim_id": "claim-2", "gap_type": "UNSEEN_GAP_KIND",
+                 "evidence_id": None, "detail": "New gap", "basis": "SYNTHETIC_FIXTURE"},
+            ],
+        }
+        plan = MINTRAAgent.build_autonomous_review_plan(gaps)
+        self.assertEqual(plan["schema"], "nebula.mintra_autonomous_review_plan/1")
+        self.assertEqual(plan["task_count"], 3)
+        self.assertEqual(plan["tasks"][0]["priority"], "HIGH")
+        self.assertEqual(plan["tasks"][0]["task_type"], "REVIEW_UNCLASSIFIED_EVIDENCE_GAP")
+        self.assertIn("RECORD_SOURCE_URI", {item["task_type"] for item in plan["tasks"]})
+        self.assertIn("REVIEW_UNASSESSED_EVIDENCE", {item["task_type"] for item in plan["tasks"]})
+        self.assertTrue(all(item["execution_status"] == "NOT_EXECUTED" for item in plan["tasks"]))
+        self.assertTrue(all(item["assignment_status"] == "UNASSIGNED" for item in plan["tasks"]))
+        self.assertTrue(all(item["owner_approval_required"] for item in plan["tasks"]))
+        self.assertFalse(plan["execution_enabled"])
+        self.assertFalse(plan["external_actions_executed"])
+        self.assertFalse(plan["snapshots_written"])
+        self.assertFalse(plan["provider_invoked"])
+
+    def test_autonomous_review_planner_consolidates_duplicates_deterministically(self):
+        gap = {"claim_id": "claim-1", "gap_type": "MISSING_REVIEW_RECORD",
+               "evidence_id": "source-a", "detail": "Review needed",
+               "basis": "OBSERVED_TRACEABILITY"}
+        report = {"schema": "nebula.mintra_evidence_gap_analysis/1",
+                  "gap_analysis_id": "gap-id", "gap_records": [gap, gap]}
+        first = MINTRAAgent.build_autonomous_review_plan(report)
+        second = MINTRAAgent.build_autonomous_review_plan(report)
+        self.assertEqual(first["plan_id"], second["plan_id"])
+        self.assertEqual(first["tasks"], second["tasks"])
+        self.assertEqual(first["task_count"], 1)
+        self.assertEqual(first["tasks"][0]["occurrence_count"], 2)
+
+    def test_autonomous_review_planner_maps_all_declared_gap_types(self):
+        gap_types = [
+            "NO_EVIDENCE_REFERENCE_PATH", "UNKNOWN_EVIDENCE_REFERENCE",
+            "MISSING_SOURCE_URI", "MISSING_REVIEW_RECORD",
+            "REQUIRED_EVIDENCE_REFERENCE_MISSING",
+            "REQUIREMENT_REFERENCES_UNKNOWN_CLAIM",
+        ]
+        report = {
+            "schema": "nebula.mintra_evidence_gap_analysis/1",
+            "gap_records": [
+                {"claim_id": "claim-1", "gap_type": gap_type,
+                 "evidence_id": "source-x", "detail": None,
+                 "basis": "OPERATOR_SUPPLIED_REQUIREMENT"}
+                for gap_type in gap_types
+            ],
+        }
+        plan = MINTRAAgent.build_autonomous_review_plan(report)
+        self.assertEqual(plan["task_count"], len(gap_types))
+        self.assertNotIn("REVIEW_UNCLASSIFIED_EVIDENCE_GAP",
+                         {item["task_type"] for item in plan["tasks"]})
+
+    def test_autonomous_review_planner_empty_and_invalid_inputs(self):
+        empty = MINTRAAgent.build_autonomous_review_plan({
+            "schema": "nebula.mintra_evidence_gap_analysis/1", "gap_records": []
+        })
+        self.assertEqual(empty["status"], "NO_REVIEW_TASKS")
+        self.assertEqual(empty["task_count"], 0)
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_autonomous_review_plan({"schema": "unknown", "gap_records": []})
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_autonomous_review_plan({
+                "schema": "nebula.mintra_evidence_gap_analysis/1",
+                "gap_records": [{"gap_type": "", "claim_id": None, "evidence_id": None}]
+            })
+
+
+    def test_external_action_authority_allows_scoped_low_impact_action_without_executing(self):
+        request = {
+            "action_id": "action-001", "scope": "github",
+            "action_type": "REVERSIBLE_WRITE", "impact": "MEDIUM",
+            "reversible": True, "operation": "open_review_branch",
+            "idempotency_key": "github-action-001",
+        }
+        policy = {
+            "grant_id": "owner-grant-all-scopes", "grant_status": "ACTIVE",
+            "owner_authorized": True, "authorized_scopes": ["*"],
+            "allowed_action_types": ["*"],
+        }
+        adapter = {
+            "adapter_id": "github-adapter", "connected": True,
+            "permission_verified": True,
+            "supported_action_types": ["REVERSIBLE_WRITE"],
+        }
+        result = MINTRAAgent.evaluate_external_action_authority(request, policy, adapter)
+        self.assertEqual(result["decision"], "ALLOW_AUTONOMOUS_EXECUTION")
+        self.assertFalse(result["execution_performed"])
+        self.assertFalse(result["external_action_executed"])
+
+    def test_external_action_authority_requires_exact_approval_for_financial_action(self):
+        request = {
+            "action_id": "action-fin-1", "scope": "finance",
+            "action_type": "FINANCIAL_TRANSACTION", "impact": "CRITICAL",
+            "reversible": False, "operation": "submit_payment",
+        }
+        policy = {
+            "grant_id": "owner-grant-all-scopes", "grant_status": "ACTIVE",
+            "owner_authorized": True, "authorized_scopes": ["*"],
+            "allowed_action_types": ["*"],
+        }
+        adapter = {
+            "adapter_id": "finance-adapter", "connected": True,
+            "permission_verified": True,
+            "supported_action_types": ["FINANCIAL_TRANSACTION"],
+        }
+        pending = MINTRAAgent.evaluate_external_action_authority(request, policy, adapter)
+        self.assertEqual(pending["decision"], "REQUIRE_ACTION_SPECIFIC_OWNER_APPROVAL")
+        approval = {
+            "approved": True, "action_id": request["action_id"],
+            "request_sha256": pending["request_sha256"],
+            "approval_reference": "owner-approval-record-001",
+        }
+        approved = MINTRAAgent.evaluate_external_action_authority(
+            request, policy, adapter, approval
+        )
+        self.assertEqual(approved["decision"], "ALLOW_AFTER_ACTION_SPECIFIC_APPROVAL")
+        self.assertFalse(approved["external_action_executed"])
+
+    def test_external_action_authority_rejects_scope_and_unconfigured_adapter(self):
+        request = {
+            "action_id": "action-002", "scope": "mail",
+            "action_type": "READ", "impact": "LOW",
+            "reversible": True, "operation": "list_messages",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["github"], "allowed_action_types": ["*"],
+        }
+        result = MINTRAAgent.evaluate_external_action_authority(request, policy, {})
+        self.assertEqual(result["decision"], "DENY_SCOPE_NOT_AUTHORIZED")
+        policy["authorized_scopes"] = ["*"]
+        result = MINTRAAgent.evaluate_external_action_authority(request, policy, {})
+        self.assertEqual(result["decision"], "BLOCK_ADAPTER_NOT_CONNECTED")
+
+    def test_external_action_authority_requires_idempotency_for_writes(self):
+        request = {
+            "action_id": "action-003", "scope": "github",
+            "action_type": "REVERSIBLE_WRITE", "impact": "LOW",
+            "reversible": True, "operation": "create_branch",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        adapter = {
+            "connected": True, "permission_verified": True,
+            "supported_action_types": ["REVERSIBLE_WRITE"],
+        }
+        result = MINTRAAgent.evaluate_external_action_authority(request, policy, adapter)
+        self.assertEqual(result["decision"], "BLOCK_WRITE_REQUIRES_IDEMPOTENCY_KEY")
+
+    def test_external_action_authority_approval_is_bound_to_exact_request(self):
+        request = {
+            "action_id": "action-004", "scope": "mail",
+            "action_type": "EXTERNAL_COMMUNICATION", "impact": "HIGH",
+            "reversible": True, "operation": "send_message",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        adapter = {
+            "connected": True, "permission_verified": True,
+            "supported_action_types": ["EXTERNAL_COMMUNICATION"],
+        }
+        pending = MINTRAAgent.evaluate_external_action_authority(request, policy, adapter)
+        wrong_approval = {
+            "approved": True, "action_id": request["action_id"],
+            "request_sha256": "different-request",
+            "approval_reference": "approval-1",
+        }
+        result = MINTRAAgent.evaluate_external_action_authority(
+            request, policy, adapter, wrong_approval
+        )
+        self.assertEqual(result["decision"], "REQUIRE_ACTION_SPECIFIC_OWNER_APPROVAL")
+        self.assertNotEqual(pending["request_sha256"], wrong_approval["request_sha256"])
+
+    def test_external_action_authority_rejects_unknown_action_type(self):
+        result = MINTRAAgent.evaluate_external_action_authority({
+            "action_id": "action-005", "scope": "unknown",
+            "action_type": "RUN_ANYTHING", "impact": "LOW",
+            "reversible": True, "operation": "execute",
+        })
+        self.assertEqual(result["decision"], "DENY_UNKNOWN_ACTION_TYPE")
+
 if __name__ == "__main__":
     unittest.main()
