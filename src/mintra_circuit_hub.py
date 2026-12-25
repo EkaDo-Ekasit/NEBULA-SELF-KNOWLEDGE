@@ -28,6 +28,7 @@ from src.mintra_migration_circuit import MintraMigrationCircuit
 from src.mintra_microphone_circuit import MintraMicrophoneCircuit
 from src.mintra_image_editing_circuit import MintraImageEditingCircuit
 from src.mintra_file_data_management import MintraFileDataManagementCircuit
+from src.mintra_video_editing_circuit import MintraVideoEditingCircuit
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class MintraCircuitHubResult:
     microphone_circuit_connected: bool
     image_editing_circuit_connected: bool
     file_data_management_circuit_connected: bool
+    video_editing_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -85,6 +87,7 @@ class MintraCircuitHub:
         microphone: MintraMicrophoneCircuit | None = None,
         image_editing: MintraImageEditingCircuit | None = None,
         file_data_management: MintraFileDataManagementCircuit | None = None,
+        video_editing: MintraVideoEditingCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -107,6 +110,7 @@ class MintraCircuitHub:
             "MICROPHONE": (microphone, MintraMicrophoneCircuit),
             "IMAGE_EDITING": (image_editing, MintraImageEditingCircuit),
             "FILE_DATA_MANAGEMENT": (file_data_management, MintraFileDataManagementCircuit),
+            "VIDEO_EDITING": (video_editing, MintraVideoEditingCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -139,6 +143,7 @@ class MintraCircuitHub:
             if device_files is None or file_data_management.device_file_access is not device_files:
                 raise ValueError("file data management must wrap the exact shared device-file access circuit")
         self.file_data_management_circuit = file_data_management
+        self.video_editing_circuit = video_editing
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -162,6 +167,7 @@ class MintraCircuitHub:
             ("MICROPHONE", self.microphone_circuit),
             ("IMAGE_EDITING", self.image_editing_circuit),
             ("FILE_DATA_MANAGEMENT", self.file_data_management_circuit),
+            ("VIDEO_EDITING", self.video_editing_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -185,6 +191,7 @@ class MintraCircuitHub:
             microphone_circuit_connected=self.microphone_circuit is not None,
             image_editing_circuit_connected=self.image_editing_circuit is not None,
             file_data_management_circuit_connected=self.file_data_management_circuit is not None,
+            video_editing_circuit_connected=self.video_editing_circuit is not None,
         )
 
     def start_call(self, **authorization_and_call_options: Any):
@@ -278,6 +285,18 @@ class MintraCircuitHub:
         if self.file_data_management_circuit is None:
             raise RuntimeError("MINTRA file data management circuit is not configured")
         return self.file_data_management_circuit.inspect()
+
+    def edit_video(self, clips: list[dict], timeline: list[dict], **consent_and_edit_options: Any):
+        """Render a new video through the injected adapter; preserve all source clips."""
+        if self.video_editing_circuit is None:
+            raise RuntimeError("MINTRA video-editing circuit is not configured")
+        return self.video_editing_circuit.edit(clips, timeline, **consent_and_edit_options)
+
+    def inspect_video_editing(self):
+        """Inspect video-editing policy without reading clips or calling the adapter."""
+        if self.video_editing_circuit is None:
+            raise RuntimeError("MINTRA video-editing circuit is not configured")
+        return self.video_editing_circuit.inspect()
 
     def analyze_frame(self, image_bytes: bytes, **consent_and_camera_options: Any):
         """Pass one supplied still image to the existing consent-gated camera circuit."""

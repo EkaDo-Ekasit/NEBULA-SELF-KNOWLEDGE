@@ -8,6 +8,7 @@ from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_image_editing_circuit import MintraImageEditingCircuit
 from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
 from src.mintra_file_data_management import MintraFileDataManagementCircuit
+from src.mintra_video_editing_circuit import MintraVideoEditingCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
@@ -43,6 +44,11 @@ class FakeImageEditor:
         return b"\x89PNG\r\n\x1a\n" + b"edited", "image/png"
 
 
+class FakeVideoRenderer:
+    def render_video(self, *, clips, timeline, output_content_type):
+        return b"\x00\x00\x00\x18ftypisom" + b"rendered", "video/mp4"
+
+
 class FakeClock:
     def wall_time(self):
         return datetime(2026, 12, 25, 1, 0, tzinfo=timezone.utc)
@@ -65,7 +71,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE", "IMAGE_EDITING", "FILE_DATA_MANAGEMENT")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE", "IMAGE_EDITING", "FILE_DATA_MANAGEMENT", "VIDEO_EDITING")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
@@ -78,6 +84,21 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertFalse(report.persisted_by_hub)
         self.assertFalse(report.image_editing_circuit_connected)
         self.assertFalse(report.file_data_management_circuit_connected)
+        self.assertFalse(report.video_editing_circuit_connected)
+
+    def test_hub_routes_video_editing(self):
+        circuit = MintraVideoEditingCircuit(FakeVideoRenderer())
+        hub = MintraCircuitHub(self.agent, video_editing=circuit)
+        self.assertTrue(hub.inspect().video_editing_circuit_connected)
+        self.assertTrue(hub.inspect_video_editing()["timeline_edl_supported"])
+        source = b"\x00\x00\x00\x18ftypisom" + b"source"
+        result = hub.edit_video(
+            [{"clip_id": "a", "data": source, "content_type": "video/mp4"}],
+            [{"clip_id": "a", "timeline_start_ms": 0, "source_start_ms": 0, "source_end_ms": 1000}],
+            consent_to_edit=True, physical_user_gesture=True,
+            video_editing_enabled=True, adapter_authorized=True,
+        )
+        self.assertEqual(result.status, "EDITED_VIDEO_READY")
 
     def test_cellular_respiration_knowledge_must_share_same_agent(self):
         other = MINTRAAgent(FakeProvider())
