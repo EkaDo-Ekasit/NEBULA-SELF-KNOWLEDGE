@@ -1629,3 +1629,38 @@ class MintraAgentInputIntegrityTests(unittest.TestCase):
         result = MINTRAAgent(provider).process(MintraRequest("Review", (evidence,)))
         self.assertEqual(result.evidence_review["citation_reference_status"], "REFERENCES_MATCH_INPUT")
         self.assertEqual(result.evidence_review["source_verification"], "NOT_PERFORMED")
+
+
+class MintraAgentRequestTraceTests(unittest.TestCase):
+    def test_unconfigured_agent_returns_request_trace_without_provider_claim(self):
+        evidence = EvidenceItem("trace-source-1", "SOURCE_UNVERIFIED", "Reference only")
+        result = MINTRAAgent().process(MintraRequest("Trace this request", (evidence,)))
+        trace = result.request_trace
+        self.assertEqual(trace["schema"], "nebula.mintra_request_trace/1")
+        self.assertEqual(trace["hash_algorithm"], "SHA-256")
+        self.assertEqual(trace["evidence_count"], 1)
+        self.assertEqual(trace["evidence_ids"], ["trace-source-1"])
+        self.assertFalse(trace["provider_invoked"])
+        self.assertIsNone(trace["answer_sha256"])
+        self.assertEqual(len(trace["request_sha256"]), 64)
+        self.assertEqual(len(trace["evidence_manifest_sha256"]), 64)
+
+    def test_provider_response_trace_fingerprints_answer_and_marks_invocation(self):
+        result = MINTRAAgent(FakeProvider("Traceable answer")).process(
+            MintraRequest("Generate a trace")
+        )
+        trace = result.request_trace
+        self.assertTrue(trace["provider_invoked"])
+        self.assertEqual(len(trace["answer_sha256"]), 64)
+        self.assertEqual(trace["trace_semantics"],
+                         "CONTENT_INTEGRITY_IDENTIFIER_NOT_AUTHENTICITY_OR_SOURCE_TRUTH")
+
+    def test_request_trace_is_deterministic_and_changes_with_request_content(self):
+        agent = MINTRAAgent()
+        first = agent.process(MintraRequest("First request")).request_trace
+        repeated = agent.process(MintraRequest("First request")).request_trace
+        changed = agent.process(MintraRequest("Changed request")).request_trace
+        self.assertEqual(first["request_sha256"], repeated["request_sha256"])
+        self.assertEqual(first["evidence_manifest_sha256"],
+                         repeated["evidence_manifest_sha256"])
+        self.assertNotEqual(first["request_sha256"], changed["request_sha256"])
