@@ -3,12 +3,12 @@ import unittest
 from src.mintra_video_editing_circuit import MintraVideoEditingCircuit
 
 
-MP4 = b"\\x00\\x00\\x00\\x18ftypisom" + b"source"
+MP4 = b"\x00\x00\x00\x18ftypisom" + b"source"
 
 
 class FakeVideoRenderer:
     def __init__(self, output=None, output_type="video/mp4"):
-        self.output = output or b"\\x00\\x00\\x00\\x18ftypisom" + b"rendered"
+        self.output = output or b"\x00\x00\x00\x18ftypisom" + b"rendered"
         self.output_type = output_type
         self.calls = []
 
