@@ -1686,6 +1686,7 @@ class MINTRAAgent:
         existing_audit_entries: list[dict] | None = None,
         action_approval: dict | None = None,
         recorded_at: str | None = None,
+        execution_ledger=None,
     ) -> dict:
         """Authorize, dispatch once through an injected adapter, and audit the outcome.
 
@@ -1899,6 +1900,56 @@ class MINTRAAgent:
         except (TypeError, ValueError) as exc:
             raise ValueError("action_request must contain JSON-compatible values") from exc
 
+        durable_reservation = None
+        if execution_ledger is not None:
+            reserve_method = getattr(execution_ledger, "reserve", None)
+            outcome_method = getattr(execution_ledger, "record_outcome", None)
+            if not callable(reserve_method) or not callable(outcome_method):
+                review.update({
+                    "execution_status": "BLOCKED_DURABLE_LEDGER_CONTRACT_INVALID",
+                    "execution_attempted": False,
+                    "external_action_executed": False,
+                    "durable_ledger_status": "CONTRACT_INVALID",
+                })
+                return review
+            reservation_time = recorded_at or datetime.now(timezone.utc).isoformat()
+            try:
+                durable_reservation = reserve_method(
+                    action_id=decision["action_id"],
+                    adapter_id=adapter_id,
+                    idempotency_key_sha256=idempotency_digest,
+                    request_sha256=decision["request_sha256"],
+                    recorded_at=reservation_time,
+                )
+            except Exception as exc:
+                review.update({
+                    "execution_status": "BLOCKED_DURABLE_LEDGER_UNAVAILABLE",
+                    "execution_attempted": False,
+                    "external_action_executed": False,
+                    "durable_ledger_status": "RESERVATION_FAILED:" + type(exc).__name__,
+                    "limitations": review["limitations"] + [
+                        "Durable reservation failed before dispatch; no adapter call was made."
+                    ],
+                })
+                return review
+            if not isinstance(durable_reservation, dict) or durable_reservation.get("reserved") is not True:
+                review.update({
+                    "execution_status": "BLOCKED_IDEMPOTENCY_REPLAY",
+                    "execution_attempted": False,
+                    "external_action_executed": False,
+                    "adapter_result": None,
+                    "durable_ledger_status": "DUPLICATE_RESERVATION_BLOCKED",
+                    "replay_guard": {
+                        "status": "DUPLICATE_BLOCKED",
+                        "matched_event": (
+                            durable_reservation.get("matched_event")
+                            if isinstance(durable_reservation, dict) else None
+                        ),
+                        "durable": True,
+                    },
+                })
+                return review
+
         attempted_at = datetime.now(timezone.utc).isoformat()
         outcome_status = "OUTCOME_UNKNOWN_ADAPTER_EXCEPTION"
         external_action_executed = False
@@ -1970,9 +2021,34 @@ class MINTRAAgent:
                 "idempotency_key_sha256": idempotency_digest,
             }],
         )
+        durable_outcome_status = "NOT_CONFIGURED"
+        if execution_ledger is not None:
+            try:
+                execution_ledger.record_outcome(
+                    action_id=decision["action_id"],
+                    adapter_id=adapter_id,
+                    request_sha256=decision["request_sha256"],
+                    execution_status=outcome_status,
+                    execution_result_sha256=result_digest,
+                    error_type=adapter_error,
+                    recorded_at=attempted_at,
+                )
+                durable_outcome_status = "PERSISTED"
+            except Exception as exc:
+                durable_outcome_status = "OUTCOME_WRITE_FAILED:" + type(exc).__name__
+
         review.update({
             "action_audit_trail": outcome_trail,
-            "execution_status": outcome_status,
+            "execution_status": (
+                "OUTCOME_PERSISTENCE_FAILED_RECONCILIATION_REQUIRED"
+                if durable_outcome_status.startswith("OUTCOME_WRITE_FAILED:")
+                else outcome_status
+            ),
+            "durable_ledger_status": durable_outcome_status,
+            "durable_reservation_event_id": (
+                durable_reservation.get("event_id")
+                if isinstance(durable_reservation, dict) else None
+            ),
             "execution_attempted": True,
             "external_action_executed": external_action_executed,
             "adapter_result": adapter_result if outcome_status == "SUCCEEDED" else None,
@@ -1981,7 +2057,7 @@ class MINTRAAgent:
             "execution_result_sha256": result_digest,
             "limitations": review["limitations"] + [
                 "An adapter exception or reported failure may occur after a partial remote side effect; reconcile the target service before retrying.",
-                "The action audit trail is still in-memory and must be persisted by a separately authorized durable store.",
+                "The in-memory action audit trail is not the durable ledger; when configured, the injected execution ledger persists reservation and outcome events.",
             ],
         })
         return review

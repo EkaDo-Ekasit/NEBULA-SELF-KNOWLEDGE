@@ -223,3 +223,14 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Reusing a key for a different action or payload under the same adapter is blocked.
 - The guard is sequential and in-memory. It is not atomic across concurrent workers and does not survive process restarts.
 - Production use requires durable atomic reservation/uniqueness at the execution boundary and provider-supported idempotency where available. A timeout or unknown outcome must be reconciled before a new operation is authorized.
+
+
+## MINTRA durable execution ledger
+
+- `execute_registered_action()` accepts an optional explicitly injected `SqliteExecutionLedger`.
+- The ledger commits an atomic reservation before adapter dispatch and appends an outcome event after the adapter returns.
+- SQLite transaction locking and unique indexes prevent duplicate action IDs and adapter-scoped idempotency-key digests across processes sharing one local database file.
+- UPDATE and DELETE triggers enforce append-only event rows. Raw idempotency keys and raw adapter responses are not stored.
+- A reservation without a matching outcome remains unresolved and blocks replay. It requires target-service reconciliation before recovery.
+- This SQLite implementation is durable on one host, not a distributed multi-host service. Multi-host deployments need a shared transactional database with equivalent uniqueness and atomicity.
+- The gateway fails closed if reservation persistence is unavailable. Failure to persist an outcome after dispatch is surfaced as reconciliation-required.

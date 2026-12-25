@@ -1,0 +1,194 @@
+"""Durable append-only SQLite execution ledger for MINTRA.
+
+SQLite reservations are atomic across processes sharing one local database file.
+This is not a distributed multi-host ledger. Raw idempotency keys and adapter
+results are never stored.
+"""
+from __future__ import annotations
+import hashlib
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+
+
+class SqliteExecutionLedger:
+    """Persist reservations and outcomes; inject explicitly into MINTRA."""
+
+    def __init__(self, database_path: str, timeout_seconds: float = 10.0):
+        if not isinstance(database_path, str) or not database_path.strip():
+            raise ValueError("database_path must be a non-empty path")
+        if not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        self.database_path = database_path
+        self.timeout_seconds = float(timeout_seconds)
+        self.initialize()
+
+    def _connect(self):
+        connection = sqlite3.connect(
+            self.database_path, timeout=self.timeout_seconds, isolation_level=None
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
+        return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _timestamp(value):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("recorded_at must be an ISO-8601 timestamp")
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError("recorded_at must include a timezone offset")
+
+    @staticmethod
+    def _digest(payload):
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _validate_digest(name, value, optional=False):
+        if optional and value is None:
+            return
+        if (not isinstance(value, str) or len(value) != 64
+                or any(char not in "0123456789abcdef" for char in value)):
+            raise ValueError(name + " must be a lowercase SHA-256 digest")
+
+    def initialize(self):
+        with self._connection() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mintra_execution_ledger_events (
+                    event_id TEXT PRIMARY KEY,
+                    event_type TEXT NOT NULL CHECK(event_type IN
+                        ('RESERVATION','EXECUTION_OUTCOME','REPLAY_BLOCKED')),
+                    action_id TEXT NOT NULL,
+                    adapter_id TEXT NOT NULL,
+                    idempotency_key_sha256 TEXT,
+                    request_sha256 TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    execution_status TEXT NOT NULL,
+                    execution_result_sha256 TEXT,
+                    error_type TEXT
+                )
+            """)
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS mintra_unique_action_reservation
+                ON mintra_execution_ledger_events(action_id)
+                WHERE event_type='RESERVATION'""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS mintra_unique_adapter_idempotency
+                ON mintra_execution_ledger_events(adapter_id,idempotency_key_sha256)
+                WHERE event_type='RESERVATION' AND idempotency_key_sha256 IS NOT NULL""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS mintra_unique_action_outcome
+                ON mintra_execution_ledger_events(action_id)
+                WHERE event_type='EXECUTION_OUTCOME'""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_ledger_no_update
+                BEFORE UPDATE ON mintra_execution_ledger_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA execution ledger is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_ledger_no_delete
+                BEFORE DELETE ON mintra_execution_ledger_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA execution ledger is append-only'); END""")
+
+    def reserve(self, *, action_id, adapter_id, idempotency_key_sha256,
+                request_sha256, recorded_at):
+        for name, value in (("action_id", action_id), ("adapter_id", adapter_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(name + " must be non-empty")
+        self._validate_digest("request_sha256", request_sha256)
+        self._validate_digest("idempotency_key_sha256", idempotency_key_sha256, optional=True)
+        self._timestamp(recorded_at)
+        row_data = {
+            "event_type": "RESERVATION", "action_id": action_id,
+            "adapter_id": adapter_id, "idempotency_key_sha256": idempotency_key_sha256,
+            "request_sha256": request_sha256, "recorded_at": recorded_at,
+            "execution_status": "RESERVED",
+        }
+        event_id = self._digest(row_data)
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            match = db.execute("""
+                SELECT * FROM mintra_execution_ledger_events
+                WHERE (event_type='RESERVATION' AND action_id=?)
+                   OR (event_type='RESERVATION' AND adapter_id=?
+                       AND idempotency_key_sha256=?)
+                ORDER BY rowid LIMIT 1
+            """, (action_id, adapter_id, idempotency_key_sha256)).fetchone()
+            if match is not None:
+                replay = dict(row_data, event_type="REPLAY_BLOCKED",
+                              execution_status="BLOCKED_IDEMPOTENCY_REPLAY")
+                db.execute("""
+                    INSERT OR IGNORE INTO mintra_execution_ledger_events
+                    (event_id,event_type,action_id,adapter_id,idempotency_key_sha256,
+                     request_sha256,recorded_at,execution_status)
+                    VALUES (?,?,?,?,?,?,?,?)
+                """, (self._digest(replay), "REPLAY_BLOCKED", action_id, adapter_id,
+                      idempotency_key_sha256, request_sha256, recorded_at,
+                      "BLOCKED_IDEMPOTENCY_REPLAY"))
+                db.commit()
+                return {"reserved": False, "matched_event": dict(match)}
+            db.execute("""
+                INSERT INTO mintra_execution_ledger_events
+                (event_id,event_type,action_id,adapter_id,idempotency_key_sha256,
+                 request_sha256,recorded_at,execution_status)
+                VALUES (?,?,?,?,?,?,?,?)
+            """, (event_id, "RESERVATION", action_id, adapter_id,
+                  idempotency_key_sha256, request_sha256, recorded_at, "RESERVED"))
+            db.commit()
+        return {"reserved": True, "event_id": event_id}
+
+    def record_outcome(self, *, action_id, adapter_id, request_sha256,
+                       execution_status, execution_result_sha256, error_type,
+                       recorded_at):
+        self._timestamp(recorded_at)
+        for name, value in (("action_id", action_id), ("adapter_id", adapter_id),
+                            ("execution_status", execution_status)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(name + " must be non-empty")
+        self._validate_digest("request_sha256", request_sha256)
+        self._validate_digest("execution_result_sha256", execution_result_sha256, optional=True)
+        payload = {
+            "event_type": "EXECUTION_OUTCOME", "action_id": action_id,
+            "adapter_id": adapter_id, "request_sha256": request_sha256,
+            "recorded_at": recorded_at, "execution_status": execution_status,
+            "execution_result_sha256": execution_result_sha256, "error_type": error_type,
+        }
+        event_id = self._digest(payload)
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            reservation = db.execute("""
+                SELECT 1 FROM mintra_execution_ledger_events
+                WHERE event_type='RESERVATION' AND action_id=? AND adapter_id=?
+                  AND request_sha256=?
+            """, (action_id, adapter_id, request_sha256)).fetchone()
+            if reservation is None:
+                raise ValueError("outcome has no matching durable reservation")
+            existing = db.execute("""
+                SELECT 1 FROM mintra_execution_ledger_events
+                WHERE event_type='EXECUTION_OUTCOME' AND action_id=?
+            """, (action_id,)).fetchone()
+            if existing:
+                raise ValueError("outcome already recorded for action_id")
+            db.execute("""
+                INSERT INTO mintra_execution_ledger_events
+                (event_id,event_type,action_id,adapter_id,request_sha256,recorded_at,
+                 execution_status,execution_result_sha256,error_type)
+                VALUES (?,?,?,?,?,?,?,?,?)
+            """, (event_id, "EXECUTION_OUTCOME", action_id, adapter_id,
+                  request_sha256, recorded_at, execution_status,
+                  execution_result_sha256, error_type))
+            db.commit()
+        return {"persisted": True, "event_id": event_id}
+
+    def get_events(self, action_id):
+        with self._connection() as db:
+            rows = db.execute("""
+                SELECT * FROM mintra_execution_ledger_events
+                WHERE action_id=? ORDER BY rowid
+            """, (action_id,)).fetchall()
+        return [dict(row) for row in rows]
