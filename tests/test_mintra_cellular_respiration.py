@@ -58,6 +58,14 @@ class MintraCellularRespirationTests(unittest.TestCase):
         self.assertTrue(found)
         self.assertEqual(found[0]["topic_id"], "CELL_RESP_06")
 
+    def test_energy_balance_reports_range_not_fixed_universal_yield(self):
+        balance = self.knowledge.energy_balance_per_glucose()
+        self.assertEqual(balance["total_nadh"], 10)
+        self.assertEqual(balance["total_fadh2"], 2)
+        self.assertEqual(balance["total_substrate_level_atp_equivalents"], 4)
+        self.assertEqual(balance["approximate_total_atp"], "30-32")
+        self.assertEqual(balance["knowledge_status"], "SOURCE_UNVERIFIED")
+
     def test_agent_request_contains_source_references(self):
         request = self.knowledge.prepare_agent_request(
             "Explain oxidative phosphorylation",
