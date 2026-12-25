@@ -21,6 +21,7 @@ from src.mintra_currency_knowledge import MintraCurrencyKnowledge
 from src.mintra_programming_language_knowledge import MintraProgrammingLanguageKnowledge
 from src.mintra_lsrw_knowledge import MintraLSRWKnowledge
 from src.mintra_boredom_circuit import MintraBoredomCircuit
+from src.mintra_background_work import MintraBackgroundWorkCircuit
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class MintraCircuitHubResult:
     programming_language_knowledge_connected: bool
     lsrw_knowledge_connected: bool
     boredom_circuit_connected: bool
+    background_work_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -65,6 +67,7 @@ class MintraCircuitHub:
         programming_languages: MintraProgrammingLanguageKnowledge | None = None,
         lsrw: MintraLSRWKnowledge | None = None,
         boredom: MintraBoredomCircuit | None = None,
+        background_work: MintraBackgroundWorkCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -80,6 +83,7 @@ class MintraCircuitHub:
             "PROGRAMMING_LANGUAGES": (programming_languages, MintraProgrammingLanguageKnowledge),
             "LSRW": (lsrw, MintraLSRWKnowledge),
             "BOREDOM": (boredom, MintraBoredomCircuit),
+            "BACKGROUND_WORK": (background_work, MintraBackgroundWorkCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -101,6 +105,7 @@ class MintraCircuitHub:
         self.programming_language_knowledge = programming_languages
         self.lsrw_knowledge = lsrw
         self.boredom_circuit = boredom
+        self.background_work_circuit = background_work
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -117,6 +122,7 @@ class MintraCircuitHub:
             ("PROGRAMMING_LANGUAGES", self.programming_language_knowledge),
             ("LSRW", self.lsrw_knowledge),
             ("BOREDOM", self.boredom_circuit),
+            ("BACKGROUND_WORK", self.background_work_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -134,6 +140,7 @@ class MintraCircuitHub:
             programming_language_knowledge_connected=self.programming_language_knowledge is not None,
             lsrw_knowledge_connected=self.lsrw_knowledge is not None,
             boredom_circuit_connected=self.boredom_circuit is not None,
+            background_work_circuit_connected=self.background_work_circuit is not None,
         )
 
     def search(self, query: str, **authorization_and_query_options: Any):
@@ -368,6 +375,24 @@ class MintraCircuitHub:
         return self.lsrw_knowledge.ask(
             question, skill_ids=skill_ids, topic_ids=topic_ids
         )
+
+    def schedule_background_work(self, **task):
+        """Queue bounded work for an explicitly invoked host scheduler."""
+        if self.background_work_circuit is None:
+            raise RuntimeError("MINTRA background-work circuit is not configured")
+        return self.background_work_circuit.schedule(**task)
+
+    def run_background_work_once(self, **options):
+        """Run one bounded cooperative batch; no internal scheduler is created."""
+        if self.background_work_circuit is None:
+            raise RuntimeError("MINTRA background-work circuit is not configured")
+        return self.background_work_circuit.run_once(**options)
+
+    def inspect_background_work(self):
+        """Inspect the configured background-work queue without running it."""
+        if self.background_work_circuit is None:
+            raise RuntimeError("MINTRA background-work circuit is not configured")
+        return self.background_work_circuit.inspect()
 
     def assess_boredom(self, *, repetition: float, novelty: float,
                        progress: float, engagement: float):
