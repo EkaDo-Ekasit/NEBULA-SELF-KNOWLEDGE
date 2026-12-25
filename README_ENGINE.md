@@ -108,3 +108,28 @@ print(result["review_plan"])
 ```
 
 The workflow composes `inspect_repository()` and `build_review_plan()` without replacing either circuit. Its workflow ID is a SHA-256 digest of the intelligence schema, deterministic review-plan ID, and source-record count; it is an identifier, not an authenticity proof. The workflow explicitly reports `provider_invoked=false`, `execution_enabled=false`, `external_actions_executed=false`, and `snapshots_written=false`. All review tasks remain recommendations requiring owner approval.
+
+
+### MINTRA provider evidence review
+
+Injected providers may return either the existing plain-text response or a structured `MintraProviderOutput`:
+
+```python
+from src.mintra_agent import MintraAgent, MintraProviderOutput, MintraRequest
+
+class LocalOrAuthorizedProvider:
+    def generate(self, *, system_prompt, user_message, evidence):
+        return MintraProviderOutput(
+            text="Analysis requiring human review.",
+            provider_id="operator-declared-provider",
+            model_id="operator-declared-model",
+            cited_evidence_ids=tuple(item["evidence_id"] for item in evidence),
+        )
+
+result = MINTRAAgent(LocalOrAuthorizedProvider()).process(
+    MintraRequest(message="Analyze the supplied evidence", evidence=tuple(evidence_items))
+)
+print(result.to_dict()["evidence_review"])
+```
+
+For structured results MINTRA checks whether cited evidence IDs exist in the supplied input and flags unknown IDs. Provider/model/request metadata is provider-declared and is not independently attested. A matching ID proves only reference membership, not that the source supports a claim or is authentic. Plain-text providers remain supported but are explicitly labeled as not providing machine-checkable references. No network adapter, credentials, provider selection, or external action is added by this contract.
