@@ -157,7 +157,7 @@ TOPICS = (
         ("Lactate in lactic fermentation, or ethanol and CO2 in alcoholic fermentation", "Regenerated NAD+"),
         ("Lactate dehydrogenase", "Alcohol dehydrogenase", "NADH", "NAD+"),
         ("OPENSTAX_BIOLOGY_2E_CH7_SUMMARY",),
-        ("Glycolysis can proceed without oxygen if NAD+ is regenerated.", "Fermentation is not identical to anaerobic respiration, which uses an electron transport chain with a terminal electron acceptor other than oxygen."),
+        ("Glycolysis can proceed without oxygen if NAD+ is regenerated.", "Fermentation does not add ATP beyond the ATP produced by glycolysis.", "Fermentation is not identical to anaerobic respiration, which uses an electron transport chain with a terminal electron acceptor other than oxygen."),
     ),
 )
 
@@ -330,11 +330,15 @@ class MintraCellularRespirationKnowledge:
                 " ".join(topic.inputs), " ".join(topic.outputs),
                 " ".join(topic.key_molecules), " ".join(topic.caveats),
             )).lower()
+            title_terms = set(re.findall(r"[a-z0-9]+", topic.title.lower()))
+            title_score = sum(1 for term in terms if term in title_terms)
             score = sum(1 for term in terms if term in haystack)
             if score:
-                ranked.append((score, topic.topic_id, self.get_topic(topic.topic_id)))
-        ranked.sort(key=lambda item: (-item[0], item[1]))
-        return tuple(item[2] for item in ranked)
+                # Prefer direct title matches over incidental related-topic matches.
+                ranked.append((score + (title_score * 3), title_score, score,
+                               topic.topic_id, self.get_topic(topic.topic_id)))
+        ranked.sort(key=lambda item: (-item[0], -item[1], -item[2], item[3]))
+        return tuple(item[4] for item in ranked)
 
     def prepare_agent_request(self, question: str, *, topic_ids: Iterable[str] | None = None) -> MintraRequest:
         if not isinstance(question, str) or not question.strip() or len(question) > 8000:
