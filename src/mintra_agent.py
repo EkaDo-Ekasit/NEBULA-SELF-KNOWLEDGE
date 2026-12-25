@@ -82,9 +82,35 @@ class MintraModelProvider(Protocol):
         system_prompt: str,
         user_message: str,
         evidence: Sequence[dict],
-    ) -> str:
-        """Return model-generated text. This contract performs no network itself."""
+    ) -> str | MintraProviderOutput:
+        """Return text or structured output. This contract performs no network itself."""
         ...
+
+
+@dataclass(frozen=True)
+class MintraProviderOutput:
+    """Structured provider result; metadata is provider-declared, not independently attested."""
+
+    text: str
+    provider_id: str
+    model_id: str
+    cited_evidence_ids: tuple[str, ...] = field(default_factory=tuple)
+    request_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise ValueError("provider output text must not be empty")
+        if not isinstance(self.provider_id, str) or not self.provider_id.strip():
+            raise ValueError("provider_id is required")
+        if not isinstance(self.model_id, str) or not self.model_id.strip():
+            raise ValueError("model_id is required")
+        if not isinstance(self.cited_evidence_ids, tuple) or any(
+            not isinstance(item, str) or not item.strip()
+            for item in self.cited_evidence_ids
+        ):
+            raise ValueError("cited_evidence_ids must be a tuple of non-empty strings")
+        if len(set(self.cited_evidence_ids)) != len(self.cited_evidence_ids):
+            raise ValueError("cited_evidence_ids must not contain duplicates")
 
 
 @dataclass(frozen=True)
@@ -95,6 +121,8 @@ class MintraResponse:
     execution_status: str
     evidence_summary: tuple[dict, ...]
     next_steps: tuple[str, ...]
+    provider_metadata: dict | None = None
+    evidence_review: dict | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -390,13 +418,49 @@ class MINTRAAgent:
                 next_steps=steps + ("CONNECT_AN_AUTHORIZED_MODEL_PROVIDER_TO_ENABLE_GENERATION",),
             )
 
-        answer = self._provider.generate(
+        provider_result = self._provider.generate(
             system_prompt=SYSTEM_PROMPT,
             user_message=request.message,
             evidence=evidence,
         )
-        if not isinstance(answer, str) or not answer.strip():
-            raise ValueError("model provider returned an empty or non-text response")
+        if isinstance(provider_result, MintraProviderOutput):
+            answer = provider_result.text
+            known_ids = {item["evidence_id"] for item in evidence}
+            cited_ids = list(provider_result.cited_evidence_ids)
+            unknown_ids = sorted(set(cited_ids) - known_ids)
+            provider_metadata = {
+                "provider_id": provider_result.provider_id,
+                "model_id": provider_result.model_id,
+                "request_id": provider_result.request_id,
+                "metadata_source": "PROVIDER_DECLARED_NOT_INDEPENDENTLY_ATTESTED",
+            }
+            evidence_review = {
+                "cited_evidence_ids": cited_ids,
+                "matched_evidence_ids": sorted(set(cited_ids) & known_ids),
+                "unknown_evidence_ids": unknown_ids,
+                "citation_reference_status": (
+                    "UNKNOWN_REFERENCES_PRESENT" if unknown_ids
+                    else "REFERENCES_MATCH_INPUT"
+                ),
+                "source_verification": "NOT_PERFORMED",
+                "interpretation": (
+                    "Matching IDs confirm only that references exist in supplied input; "
+                    "they do not verify that a source supports the generated claim."
+                ),
+            }
+        elif isinstance(provider_result, str) and provider_result.strip():
+            answer = provider_result
+            provider_metadata = None
+            evidence_review = {
+                "cited_evidence_ids": [],
+                "matched_evidence_ids": [],
+                "unknown_evidence_ids": [],
+                "citation_reference_status": "NOT_PROVIDED_BY_PROVIDER",
+                "source_verification": "NOT_PERFORMED",
+                "interpretation": "Plain-text provider output contains no machine-checkable evidence references.",
+            }
+        else:
+            raise ValueError("model provider returned an empty or unsupported response")
 
         execution_status = (
             "ACTION_NOT_EXECUTED_OWNER_APPROVAL_REQUIRED"
@@ -409,7 +473,9 @@ class MINTRAAgent:
             answer=answer,
             execution_status=execution_status,
             evidence_summary=evidence,
-            next_steps=steps,
+            next_steps=steps + ("REVIEW_PROVIDER_EVIDENCE_REFERENCES_AND_SOURCE_SUPPORT",),
+            provider_metadata=provider_metadata,
+            evidence_review=evidence_review,
         )
 
 
