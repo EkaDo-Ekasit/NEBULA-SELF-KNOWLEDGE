@@ -103,3 +103,61 @@ if __name__ == "__main__":
                 db.execute("UPDATE mintra_execution_reconciliation_events SET disposition='REMOTE_EFFECT_CONFIRMED'")
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("DELETE FROM mintra_execution_reconciliation_events")
+
+
+class MintraRecoveryProposalLedgerTests(unittest.TestCase):
+    def _prepared_ledger(self, action_id="recovery-1"):
+        self.ledger.reserve(
+            action_id=action_id, adapter_id="github",
+            idempotency_key_sha256=None, request_sha256="a" * 64,
+            recorded_at="2026-12-25T04:00:00+00:00")
+        self.ledger.record_reconciliation(
+            action_id=action_id, operator_id="operator-1",
+            disposition="NO_REMOTE_EFFECT_CONFIRMED",
+            evidence_reference_sha256="b" * 64,
+            recorded_at="2026-12-25T04:01:00+00:00")
+
+    def test_proposal_requires_matching_reservation_and_latest_no_effect_declaration(self):
+        with self.assertRaises(ValueError):
+            self.ledger.record_recovery_proposal(
+                action_id="missing", request_sha256="a" * 64,
+                operator_id="operator-1", evidence_content_sha256="c" * 64,
+                evidence_source_uri="https://evidence.example/item/1",
+                target_state="NO_REMOTE_EFFECT_OBSERVED",
+                evidence_observed_at="2026-12-25T04:02:00+00:00",
+                recorded_at="2026-12-25T04:03:00+00:00")
+        self._prepared_ledger()
+        result = self.ledger.record_recovery_proposal(
+            action_id="recovery-1", request_sha256="a" * 64,
+            operator_id="operator-1", evidence_content_sha256="c" * 64,
+            evidence_source_uri="https://evidence.example/item/1",
+            target_state="NO_REMOTE_EFFECT_OBSERVED",
+            evidence_observed_at="2026-12-25T04:02:00+00:00",
+            recorded_at="2026-12-25T04:03:00+00:00")
+        self.assertTrue(result["persisted"])
+        self.assertFalse(result["retry_authorized"])
+        self.assertFalse(result["execution_enabled"])
+        self.assertEqual(len(self.ledger.list_recovery_proposals("recovery-1")), 1)
+
+    def test_proposal_requires_exact_request_digest_and_append_only_storage(self):
+        self._prepared_ledger("recovery-2")
+        with self.assertRaises(ValueError):
+            self.ledger.record_recovery_proposal(
+                action_id="recovery-2", request_sha256="d" * 64,
+                operator_id="operator-1", evidence_content_sha256="c" * 64,
+                evidence_source_uri="https://evidence.example/item/2",
+                target_state="NO_REMOTE_EFFECT_OBSERVED",
+                evidence_observed_at="2026-12-25T04:02:00+00:00",
+                recorded_at="2026-12-25T04:03:00+00:00")
+        self.ledger.record_recovery_proposal(
+            action_id="recovery-2", request_sha256="a" * 64,
+            operator_id="operator-1", evidence_content_sha256="c" * 64,
+            evidence_source_uri="https://evidence.example/item/2",
+            target_state="NO_REMOTE_EFFECT_OBSERVED",
+            evidence_observed_at="2026-12-25T04:02:00+00:00",
+            recorded_at="2026-12-25T04:03:00+00:00")
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE mintra_recovery_proposal_events SET target_state='STATE_UNKNOWN'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM mintra_recovery_proposal_events")
