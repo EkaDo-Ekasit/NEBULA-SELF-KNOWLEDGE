@@ -1199,5 +1199,76 @@ class MintraAgentTests(unittest.TestCase):
         self.assertEqual(approved["execution_status"], "SUCCEEDED")
         self.assertEqual(len(adapter.calls), 1)
 
+    def test_gateway_uses_durable_reservation_before_dispatch_and_blocks_replay(self):
+        import os
+        import tempfile
+        from src.mintra_execution_ledger import SqliteExecutionLedger
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "mintra.sqlite3")
+            ledger = SqliteExecutionLedger(path)
+            request = {
+                "action_id": "durable-gateway-001", "adapter_id": "github",
+                "scope": "github", "action_type": "REVERSIBLE_WRITE",
+                "impact": "LOW", "reversible": True, "operation": "create_branch",
+                "idempotency_key": "durable-key-001",
+            }
+            policy = {
+                "grant_status": "ACTIVE", "owner_authorized": True,
+                "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+            }
+            registry = [{
+                "adapter_id": "github", "status": "CONNECTED", "enabled": True,
+                "permission_verified": True, "supported_action_types": ["REVERSIBLE_WRITE"],
+            }]
+            adapter = FakeActionAdapter()
+            first = MINTRAAgent.execute_registered_action(
+                request, policy, registry, {"github": adapter},
+                execution_ledger=ledger,
+                recorded_at="2026-12-25T05:00:00+00:00",
+            )
+            self.assertEqual(first["execution_status"], "SUCCEEDED")
+            self.assertEqual(first["durable_ledger_status"], "PERSISTED")
+            self.assertEqual([e["event_type"] for e in ledger.get_events(request["action_id"])],
+                             ["RESERVATION", "EXECUTION_OUTCOME"])
+            reopened = SqliteExecutionLedger(path)
+            duplicate = MINTRAAgent.execute_registered_action(
+                request, policy, registry, {"github": adapter},
+                execution_ledger=reopened,
+                recorded_at="2026-12-25T05:01:00+00:00",
+            )
+            self.assertEqual(duplicate["execution_status"], "BLOCKED_IDEMPOTENCY_REPLAY")
+            self.assertEqual(len(adapter.calls), 1)
+
+    def test_gateway_fails_closed_when_durable_reservation_fails(self):
+        class BrokenLedger:
+            def reserve(self, **kwargs):
+                raise OSError("fixture failure")
+            def record_outcome(self, **kwargs):
+                raise AssertionError("must not record outcome")
+
+        request = {
+            "action_id": "durable-gateway-fail-001", "adapter_id": "github",
+            "scope": "github", "action_type": "REVERSIBLE_WRITE",
+            "impact": "LOW", "reversible": True, "operation": "create_branch",
+            "idempotency_key": "durable-fail-key",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "github", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True, "supported_action_types": ["REVERSIBLE_WRITE"],
+        }]
+        adapter = FakeActionAdapter()
+        result = MINTRAAgent.execute_registered_action(
+            request, policy, registry, {"github": adapter},
+            execution_ledger=BrokenLedger(),
+            recorded_at="2026-12-25T05:02:00+00:00",
+        )
+        self.assertEqual(result["execution_status"], "BLOCKED_DURABLE_LEDGER_UNAVAILABLE")
+        self.assertEqual(adapter.calls, [])
+
 if __name__ == "__main__":
     unittest.main()
