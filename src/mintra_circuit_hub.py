@@ -23,6 +23,7 @@ from src.mintra_lsrw_knowledge import MintraLSRWKnowledge
 from src.mintra_boredom_circuit import MintraBoredomCircuit
 from src.mintra_background_work import MintraBackgroundWorkCircuit
 from src.mintra_call_recording import MintraCallRecordingCircuit
+from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class MintraCircuitHubResult:
     boredom_circuit_connected: bool
     background_work_circuit_connected: bool
     call_recording_circuit_connected: bool
+    device_file_access_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -71,6 +73,7 @@ class MintraCircuitHub:
         boredom: MintraBoredomCircuit | None = None,
         background_work: MintraBackgroundWorkCircuit | None = None,
         call_recording: MintraCallRecordingCircuit | None = None,
+        device_files: MintraDeviceFileAccessCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -88,6 +91,7 @@ class MintraCircuitHub:
             "BOREDOM": (boredom, MintraBoredomCircuit),
             "BACKGROUND_WORK": (background_work, MintraBackgroundWorkCircuit),
             "CALL_RECORDING": (call_recording, MintraCallRecordingCircuit),
+            "DEVICE_FILE_ACCESS": (device_files, MintraDeviceFileAccessCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -111,6 +115,7 @@ class MintraCircuitHub:
         self.boredom_circuit = boredom
         self.background_work_circuit = background_work
         self.call_recording_circuit = call_recording
+        self.device_file_access_circuit = device_files
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -129,6 +134,7 @@ class MintraCircuitHub:
             ("BOREDOM", self.boredom_circuit),
             ("BACKGROUND_WORK", self.background_work_circuit),
             ("CALL_RECORDING", self.call_recording_circuit),
+            ("DEVICE_FILE_ACCESS", self.device_file_access_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -148,6 +154,7 @@ class MintraCircuitHub:
             boredom_circuit_connected=self.boredom_circuit is not None,
             background_work_circuit_connected=self.background_work_circuit is not None,
             call_recording_circuit_connected=self.call_recording_circuit is not None,
+            device_file_access_circuit_connected=self.device_file_access_circuit is not None,
         )
 
     def start_call(self, **authorization_and_call_options: Any):
@@ -424,6 +431,24 @@ class MintraCircuitHub:
         if self.background_work_circuit is None:
             raise RuntimeError("MINTRA background-work circuit is not configured")
         return self.background_work_circuit.inspect()
+
+    def list_device_files(self, **authorization_and_scope_options: Any):
+        """List metadata in an OS-granted phone file scope after user authorization."""
+        if self.device_file_access_circuit is None:
+            raise RuntimeError("MINTRA device-file-access circuit is not configured")
+        return self.device_file_access_circuit.list_files(**authorization_and_scope_options)
+
+    def read_device_file(self, **authorization_and_file_options: Any):
+        """Read one previously listed file handle after explicit user authorization."""
+        if self.device_file_access_circuit is None:
+            raise RuntimeError("MINTRA device-file-access circuit is not configured")
+        return self.device_file_access_circuit.read_file(**authorization_and_file_options)
+
+    def inspect_device_file_access(self):
+        """Inspect configured mobile file adapters without probing the device."""
+        if self.device_file_access_circuit is None:
+            raise RuntimeError("MINTRA device-file-access circuit is not configured")
+        return self.device_file_access_circuit.inspect()
 
     def assess_boredom(self, *, repetition: float, novelty: float,
                        progress: float, engagement: float):
