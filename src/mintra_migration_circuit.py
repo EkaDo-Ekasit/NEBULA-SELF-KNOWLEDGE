@@ -6,6 +6,7 @@ append-only sink. Original records are never modified or deleted.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -121,8 +122,8 @@ class MintraMigrationCircuit:
             "source_modified": False, "destination_written": False,
             "owner_approval_required": True,
         }
-        self._plans[plan_id] = plan
-        return dict(plan)
+        self._plans[plan_id] = copy.deepcopy(plan)
+        return copy.deepcopy(plan)
 
     def execute(self, *, plan_id: str, sink, user_approved: bool = False) -> dict:
         if user_approved is not True:
@@ -137,6 +138,8 @@ class MintraMigrationCircuit:
             return {"schema": SCHEMA, "status": "ALREADY_APPLIED",
                     "plan_id": plan_id, "records_appended": 0}
         records = [dict(row) for row in plan["transformed_records"]]
+        if _digest(records) != plan["target_sha256"]:
+            raise ValueError("stored migration plan failed target fingerprint verification")
         # Destination contract must append only; this circuit exposes no update/delete API.
         result = sink.append_records(
             records=records, migration_id=plan["migration_id"], plan_id=plan_id
