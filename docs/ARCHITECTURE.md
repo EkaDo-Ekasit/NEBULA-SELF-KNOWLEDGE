@@ -256,3 +256,15 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - The evidence source URI is a supplied reference and is not fetched or authenticated. A SHA-256 digest identifies the supplied bytes; it does not prove authorship, completeness, authenticity, or truth.
 - `NO_REMOTE_EFFECT_CONFIRMED` and `NO_REMOTE_EFFECT_OBSERVED` remain operator declarations/assessments, not independent provider verification.
 - No retry, adapter dispatch, source retrieval, approval execution, merge, or deployment is implemented by this workflow.
+
+
+## MINTRA append-only recovery owner-decision ledger
+
+- The existing SQLite execution ledger now appends owner decision events against one exact recovery proposal, action ID, and request SHA-256.
+- Decisions are categorical: `APPROVE`, `REJECT`, or `REVOKE`; approvals require an explicit expiry timestamp and revocation requires a latest approval event.
+- Decision records include an asserted owner ID, a SHA-256 digest for the authorization reference, decision time, expiry, and ledger-recorded time.
+- The latest decision can be reviewed as `NOT_REVIEWED`, `APPROVE`, `REJECT`, `REVOKE`, or `EXPIRED`; review is read-only.
+- UPDATE/DELETE triggers preserve append-only history. The approval is bound to `RECOVERY_OF_ORIGINAL_ACTION` and cannot be reused for a different proposal or request digest.
+- Owner identity and authorization-reference authenticity are not verified by this module; supplied IDs and digests are declarations/references only.
+- Even a current `APPROVE` event always reports `retry_authorized=false` and `execution_enabled=false`. No adapter dispatch, retry, external action, merge, or deployment is implemented.
+- SQLite remains a single-host durable ledger, not a distributed multi-host approval service.
