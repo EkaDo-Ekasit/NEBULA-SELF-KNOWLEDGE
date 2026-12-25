@@ -1471,3 +1471,107 @@ class MintraVerifiedOwnerAuthorizationTests(unittest.TestCase):
                 decision_at="2026-12-25T04:10:00+00:00",
                 recorded_at="2026-12-25T04:11:00+00:00",
                 expires_at="2026-12-25T05:00:00+00:00")
+
+
+class MintraIntegratedEvidenceReviewTests(unittest.TestCase):
+    def workflow(self):
+        return {
+            "schema": "nebula.mintra_repository_review/1",
+            "workflow_id": "workflow-fixture",
+            "intelligence_report": {
+                "schema": "nebula.mintra_intelligence_report/1",
+                "findings": [],
+            },
+            "review_plan": {
+                "schema": "nebula.mintra_review_plan/1",
+                "plan_id": "plan-fixture",
+                "tasks": [],
+            },
+        }
+
+    def test_conflicting_evidence_directions_flow_into_intuition(self):
+        evidence = [
+            EvidenceItem("evidence-support", "SOURCE_UNVERIFIED", "Support source"),
+            EvidenceItem("evidence-conflict", "SOURCE_UNVERIFIED", "Contradicting source"),
+        ]
+        observations = [
+            {
+                "observation_id": "observation-1",
+                "claim_id": "claim-service-status",
+                "proposition": "The service is active.",
+                "position": "SUPPORTS",
+                "evidence_ids": ["evidence-support"],
+            },
+            {
+                "observation_id": "observation-2",
+                "claim_id": "claim-service-status",
+                "proposition": "The service is active.",
+                "position": "CONTRADICTS",
+                "evidence_ids": ["evidence-conflict"],
+            },
+        ]
+        result = MINTRAAgent().run_integrated_evidence_review(
+            self.workflow(), observations, evidence
+        )
+        self.assertEqual(result["schema"], "nebula.mintra_integrated_evidence_review/1")
+        self.assertEqual(result["intuition_assessment"]["decision"], "REVIEW_REQUIRED")
+        self.assertEqual(len(result["conflict_claims"]), 1)
+        self.assertFalse(result["conflict_claims"][0]["truth_determined"])
+        self.assertFalse(result["execution_enabled"])
+        self.assertFalse(result["persistent_memory_written"])
+        conflict_signals = [
+            signal for signal in result["intuition_assessment"]["signals"]
+            if signal["category"] == "CONFLICT"
+        ]
+        self.assertEqual(len(conflict_signals), 1)
+        self.assertEqual(
+            conflict_signals[0]["evidence_status"],
+            "DECLARED_EVIDENCE_REFERENCE_ONLY",
+        )
+
+    def test_integrated_review_is_deterministic_for_reordered_inputs(self):
+        evidence = [
+            EvidenceItem("evidence-support", "SOURCE_UNVERIFIED", "Support source"),
+            EvidenceItem("evidence-conflict", "SOURCE_UNVERIFIED", "Contradicting source"),
+        ]
+        observations = [
+            {
+                "observation_id": "observation-1",
+                "claim_id": "claim-1",
+                "proposition": "A proposition.",
+                "position": "SUPPORTS",
+                "evidence_ids": ["evidence-support"],
+            },
+            {
+                "observation_id": "observation-2",
+                "claim_id": "claim-1",
+                "proposition": "A proposition.",
+                "position": "CONTRADICTS",
+                "evidence_ids": ["evidence-conflict"],
+            },
+        ]
+        agent = MINTRAAgent()
+        first = agent.run_integrated_evidence_review(self.workflow(), observations, evidence)
+        second = agent.run_integrated_evidence_review(
+            self.workflow(), list(reversed(observations)), list(reversed(evidence))
+        )
+        self.assertEqual(
+            first["intuition_assessment"]["assessment_id"],
+            second["intuition_assessment"]["assessment_id"],
+        )
+
+    def test_no_conflict_does_not_invent_conflict_signal(self):
+        evidence = [EvidenceItem("evidence-1", "SOURCE_UNVERIFIED", "Source")]
+        observations = [{
+            "observation_id": "observation-1",
+            "claim_id": "claim-1",
+            "proposition": "A proposition.",
+            "position": "SUPPORTS",
+            "evidence_ids": ["evidence-1"],
+        }]
+        result = MINTRAAgent().run_integrated_evidence_review(
+            self.workflow(), observations, evidence
+        )
+        self.assertEqual(result["conflict_claims"], [])
+        self.assertEqual(result["intuition_assessment"]["decision"], "INSUFFICIENT_SIGNAL")
+

@@ -2307,6 +2307,79 @@ class MINTRAAgent:
             ],
         }
 
+    def run_integrated_evidence_review(
+        self,
+        workflow: dict,
+        claim_observations: list[dict],
+        evidence_items: Sequence[EvidenceItem],
+    ) -> dict:
+        """Connect repository-review, evidence consensus, and intuition circuits.
+
+        Conflicting evidence directions become review signals, but reference
+        matching is not source verification and no claim is judged true or false.
+        The operation is deterministic, in-memory, and read-only.
+        """
+        repository_assessment = self.analyze_repository_review_intuition(workflow)
+        consensus = self.build_evidence_consensus(claim_observations, evidence_items)
+
+        signals = list(repository_assessment["signals"])
+        conflict_claims = []
+        for claim in consensus["claims"]:
+            if claim["consensus_status"] != "CONFLICTING_EVIDENCE_DIRECTIONS":
+                continue
+            evidence_ids = sorted(set(
+                claim["supporting_evidence_ids"] + claim["contradicting_evidence_ids"]
+            ))
+            identity = {
+                "claim_id": claim["claim_id"],
+                "consensus_id": consensus["consensus_id"],
+                "evidence_ids": evidence_ids,
+            }
+            canonical = json.dumps(
+                identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            signal_id = "evidence-conflict:" + hashlib.sha256(
+                canonical.encode("utf-8")
+            ).hexdigest()
+            signals.append({
+                "signal_id": signal_id,
+                "category": "CONFLICT",
+                "severity": "HIGH",
+                "evidence_status": "DECLARED_EVIDENCE_REFERENCE_ONLY",
+                "summary": (
+                    "Supplied observations contain both supporting and contradicting "
+                    "evidence directions for claim " + claim["claim_id"] + "."
+                ),
+                "evidence_ids": evidence_ids,
+            })
+            conflict_claims.append({
+                "claim_id": claim["claim_id"],
+                "signal_id": signal_id,
+                "consensus_status": claim["consensus_status"],
+                "truth_determined": False,
+            })
+
+        intuition = self.analyze_intuition_signals(signals)
+        return {
+            "schema": "nebula.mintra_integrated_evidence_review/1",
+            "repository_assessment": repository_assessment,
+            "evidence_consensus": consensus,
+            "intuition_assessment": intuition,
+            "conflict_claims": conflict_claims,
+            "review_required": intuition["owner_review_required"],
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "persistent_memory_written": False,
+            "source_verification_performed": False,
+            "limitations": [
+                "The workflow and observations are caller-supplied inputs; this method does not fetch external sources.",
+                "Evidence ID membership does not establish authenticity, relevance, or support for a proposition.",
+                "Conflicting directions trigger review only; MINTRA does not decide which proposition is true.",
+                "The integration is stateless and does not learn or change triage weights.",
+                "No tasks are assigned or executed and no external action is performed.",
+            ],
+        }
+
     @staticmethod
     def human_genome_scale_manifest() -> dict:
         """Return evidence-labelled human genome scale metadata and chunking guidance."""
