@@ -199,6 +199,18 @@ class MINTRAAgent:
             minimum_observations=minimum_observations
         )
 
+    def record_ci_validation(self, **validation) -> dict:
+        """Append a supplied CI result as validation evidence, not reviewer feedback."""
+        if self._learning_ledger is None:
+            raise RuntimeError("an explicit SqliteLearningLedger must be injected")
+        return self._learning_ledger.record_ci_validation(**validation)
+
+    def review_ci_validation_history(self) -> dict:
+        """Review recorded CI validation events without changing learning rules."""
+        if self._learning_ledger is None:
+            raise RuntimeError("an explicit SqliteLearningLedger must be injected")
+        return self._learning_ledger.review_ci_validation_history()
+
     @staticmethod
     def _evidence_payload(items: Sequence[EvidenceItem]) -> tuple[dict, ...]:
         return tuple({
