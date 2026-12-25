@@ -60,7 +60,7 @@ def assess_boredom(*, repetition: float, novelty: float,
         state = "LOW_STIMULATION"
         suggestions = (
             "OFFER_A_SMALL_VARIATION",
-            "CHECK_Whether_USER_WANTS_A_BREAK",
+            "CHECK_IF_USER_WANTS_A_BREAK",
             "ASK_BEFORE_SWITCHING_ACTIVITY",
         )
     else:
