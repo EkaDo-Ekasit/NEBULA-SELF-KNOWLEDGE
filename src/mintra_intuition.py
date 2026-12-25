@@ -139,3 +139,103 @@ def analyze_intuition_signals(observations: list[dict[str, Any]]) -> dict:
             "This circuit is stateless and does not learn from prior runs.",
         ],
     }
+
+
+def analyze_repository_review_intuition(workflow: dict[str, Any]) -> dict:
+    """Feed an existing MINTRA repository-review workflow into the intuition circuit.
+
+    Only findings and review-task references already present in the supplied
+    workflow are consumed. This adapter does not read repositories, verify
+    sources, persist assessments, or execute review tasks.
+    """
+    if not isinstance(workflow, dict):
+        raise ValueError("workflow must be an object")
+    if workflow.get("schema") != "nebula.mintra_repository_review/1":
+        raise ValueError("unsupported MINTRA repository review workflow schema")
+    report = workflow.get("intelligence_report")
+    plan = workflow.get("review_plan")
+    if not isinstance(report, dict) or report.get("schema") != "nebula.mintra_intelligence_report/1":
+        raise ValueError("workflow must contain a supported intelligence report")
+    if not isinstance(plan, dict) or plan.get("schema") != "nebula.mintra_review_plan/1":
+        raise ValueError("workflow must contain a supported review plan")
+    findings = report.get("findings")
+    tasks = plan.get("tasks")
+    if not isinstance(findings, list) or any(not isinstance(row, dict) for row in findings):
+        raise ValueError("intelligence report findings must be a list of objects")
+    if not isinstance(tasks, list) or any(not isinstance(row, dict) for row in tasks):
+        raise ValueError("review plan tasks must be a list of objects")
+
+    task_refs: dict[str, list[dict[str, str]]] = {}
+    for task in tasks:
+        finding = task.get("finding")
+        task_id = task.get("task_id")
+        task_type = task.get("task_type")
+        priority = task.get("priority")
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (finding, task_id, task_type, priority)):
+            raise ValueError("review task is missing a valid finding or task reference")
+        task_refs.setdefault(finding, []).append({
+            "task_id": task_id, "task_type": task_type, "priority": priority,
+        })
+
+    mapping = {
+        "UNRESOLVED_STATIC_IMPORTS": ("DEPENDENCY", "MEDIUM"),
+        "AMBIGUOUS_LOCAL_IMPORT_MATCHES": ("CONFLICT", "MEDIUM"),
+        "UNVALIDATED_STATIC_DECLARATIONS": ("GAP", "MEDIUM"),
+        "DECLARED_REPOSITORY_RELATIONSHIPS": ("GAP", "HIGH"),
+    }
+    observations = []
+    for index, finding in enumerate(findings):
+        name = finding.get("finding")
+        count = finding.get("count")
+        status = finding.get("evidence_status")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("each finding requires a non-empty finding name")
+        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+            raise ValueError(f"finding {name} must have a positive integer count")
+        if status not in EVIDENCE_MULTIPLIERS:
+            raise ValueError(f"finding {name} has an unsupported evidence status")
+        category, default_severity = mapping.get(name, ("ANOMALY", "HIGH"))
+        linked_tasks = sorted(task_refs.get(name, []), key=lambda row: row["task_id"])
+        priority_severities = [row["priority"] for row in linked_tasks]
+        severity = (
+            "HIGH" if "HIGH" in priority_severities else
+            "MEDIUM" if "MEDIUM" in priority_severities else
+            "LOW" if "LOW" in priority_severities else default_severity
+        )
+        identity = {"finding": name, "count": count, "evidence_status": status, "index": index}
+        canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        signal_id = "repository-review:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        meaning = finding.get("meaning")
+        summary = meaning.strip() if isinstance(meaning, str) and meaning.strip() else (
+            f"Repository review reported {name} with count {count}."
+        )
+        observations.append({
+            "signal_id": signal_id,
+            "category": category,
+            "severity": severity,
+            "evidence_status": status,
+            "summary": summary,
+            "evidence_ids": [],
+        })
+
+    assessment = analyze_intuition_signals(observations)
+    return {
+        **assessment,
+        "schema": "nebula.mintra_repository_review_intuition/1",
+        "source_workflow_id": workflow.get("workflow_id"),
+        "source_report_schema": report["schema"],
+        "source_review_plan_id": plan.get("plan_id"),
+        "review_task_reference_count": len(tasks),
+        "review_task_references_are_evidence": False,
+        "source_verification_performed": False,
+        "persistent_memory_written": False,
+        "execution_enabled": False,
+        "external_actions_executed": False,
+        "limitations": assessment["limitations"] + [
+            "This adapter consumes only findings already present in the supplied workflow.",
+            "Review task IDs are planning references, not source evidence or proof of task completion.",
+            "Findings without direct evidence references remain evidence_ids=[]; no references are invented.",
+            "The adapter does not fetch repository state, verify source claims, or learn/calibrate from outcomes.",
+        ],
+    }
