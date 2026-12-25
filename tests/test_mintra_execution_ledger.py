@@ -106,6 +106,14 @@ if __name__ == "__main__":
 
 
 class MintraRecoveryProposalLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.temp_dir.name, "ledger.sqlite3")
+        self.ledger = SqliteExecutionLedger(self.path)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
     def _prepared_ledger(self, action_id="recovery-1"):
         self.ledger.reserve(
             action_id=action_id, adapter_id="github",
