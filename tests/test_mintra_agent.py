@@ -107,6 +107,105 @@ class MintraAgentTests(unittest.TestCase):
             "ACTION_NOT_EXECUTED_OWNER_APPROVAL_REQUIRED",
         )
 
+    def test_evidence_consensus_detects_conflicting_directions_without_deciding_truth(self):
+        evidence = [
+            EvidenceItem("source-a", "SOURCE_VERIFIED", "Source A"),
+            EvidenceItem("source-b", "COMPANY_REPORTED", "Source B"),
+        ]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "The service is active.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a"]},
+            {"observation_id": "obs-b", "claim_id": "claim-1",
+             "proposition": "The service is active.", "position": "CONTRADICTS",
+             "evidence_ids": ["source-b"]},
+        ]
+        result = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        claim = result["claims"][0]
+        self.assertEqual(claim["consensus_status"], "CONFLICTING_EVIDENCE_DIRECTIONS")
+        self.assertFalse(claim["truth_determined"])
+        self.assertEqual(claim["supporting_evidence_ids"], ["source-a"])
+        self.assertEqual(claim["contradicting_evidence_ids"], ["source-b"])
+        self.assertFalse(result["execution_enabled"])
+
+    def test_evidence_consensus_is_deterministic_for_reordered_inputs(self):
+        evidence = [
+            EvidenceItem("source-a", "SOURCE_VERIFIED", "A"),
+            EvidenceItem("source-b", "SOURCE_UNVERIFIED", "B"),
+        ]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a"]},
+            {"observation_id": "obs-b", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "MENTIONS",
+             "evidence_ids": ["source-b"]},
+        ]
+        first = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        second = MINTRAAgent().build_evidence_consensus(
+            list(reversed(observations)), list(reversed(evidence))
+        )
+        self.assertEqual(first["consensus_id"], second["consensus_id"])
+
+    def test_evidence_consensus_flags_unknown_references_and_does_not_count_them(self):
+        observations = [{
+            "observation_id": "obs-a", "claim_id": "claim-1",
+            "proposition": "A proposition.", "position": "SUPPORTS",
+            "evidence_ids": ["missing-source"],
+        }]
+        result = MINTRAAgent().build_evidence_consensus(observations, [])
+        claim = result["claims"][0]
+        self.assertEqual(claim["consensus_status"], "NO_DIRECTIONAL_EVIDENCE")
+        self.assertEqual(claim["unknown_evidence_ids"], ["missing-source"])
+        self.assertEqual(claim["supporting_evidence_ids"], [])
+
+    def test_evidence_consensus_preserves_neutral_and_unmatched_observations(self):
+        evidence = [EvidenceItem("source-a", "SIMULATION_ASSUMPTION", "Assumption")]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "MENTIONS",
+             "evidence_ids": ["source-a"]},
+            {"observation_id": "obs-b", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "SUPPORTS",
+             "evidence_ids": []},
+        ]
+        claim = MINTRAAgent().build_evidence_consensus(observations, evidence)["claims"][0]
+        self.assertEqual(claim["neutral_evidence_ids"], ["source-a"])
+        self.assertEqual(claim["unmatched_observation_ids"], ["obs-b"])
+        self.assertEqual(claim["consensus_status"], "NO_DIRECTIONAL_EVIDENCE")
+
+    def test_evidence_consensus_rejects_claim_id_reused_for_different_propositions(self):
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "First proposition.", "position": "SUPPORTS",
+             "evidence_ids": ["e-1"]},
+            {"observation_id": "obs-b", "claim_id": "claim-1",
+             "proposition": "Different proposition.", "position": "CONTRADICTS",
+             "evidence_ids": ["e-2"]},
+        ]
+        with self.assertRaises(ValueError):
+            MINTRAAgent().build_evidence_consensus(observations, [])
+
+    def test_evidence_consensus_rejects_duplicate_observation_and_evidence_ids(self):
+        observation = {"observation_id": "obs-a", "claim_id": "claim-1",
+                       "proposition": "A proposition.", "position": "SUPPORTS",
+                       "evidence_ids": ["e-1", "e-1"]}
+        with self.assertRaises(ValueError):
+            MINTRAAgent().build_evidence_consensus([observation], [])
+        with self.assertRaises(ValueError):
+            MINTRAAgent().build_evidence_consensus(
+                [dict(observation, evidence_ids=["e-1"]),
+                 dict(observation, evidence_ids=["e-2"])], []
+            )
+
+    def test_evidence_consensus_rejects_duplicate_evidence_catalog_ids(self):
+        evidence = [
+            EvidenceItem("e-1", "SOURCE_VERIFIED", "A"),
+            EvidenceItem("e-1", "SOURCE_UNVERIFIED", "B"),
+        ]
+        with self.assertRaises(ValueError):
+            MINTRAAgent().build_evidence_consensus([], evidence)
+
     def test_empty_message_is_rejected(self):
         with self.assertRaises(ValueError):
             MintraRequest("   ")

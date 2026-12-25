@@ -116,3 +116,14 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - A matching evidence ID proves only that the identifier exists in the request input. It does not prove authenticity, source support, or claim correctness; source verification remains `NOT_PERFORMED`.
 - Plain-text output remains supported but is marked `NOT_PROVIDED_BY_PROVIDER` for machine-checkable references.
 - No provider implementation, credentials, network transport, provider selection, persistence, or external action is introduced.
+
+
+## MINTRA Evidence Consensus Engine
+
+- `MINTRAAgent.build_evidence_consensus()` reconciles supplied structured observations against an explicit `EvidenceItem` catalog.
+- Observation positions are limited to `SUPPORTS`, `CONTRADICTS`, and `MENTIONS`; claim IDs must map to one exact proposition per run.
+- Unknown evidence IDs are retained as unknown and do not contribute to directional evidence groups.
+- Conflicting directions are surfaced as `CONFLICTING_EVIDENCE_DIRECTIONS`; the engine does not decide truth or choose a winning source.
+- Evidence statuses and source URIs are preserved without numeric confidence scoring or evidence weighting.
+- Consensus IDs are deterministic content identifiers, not authenticity proofs.
+- The workflow is in-memory and read-only; it invokes no provider, network, filesystem, persistence, or external action.
