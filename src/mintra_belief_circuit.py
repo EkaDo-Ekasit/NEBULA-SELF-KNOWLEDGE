@@ -278,10 +278,11 @@ def compare_belief_assessments(
         "current_state": new["epistemic_state"],
         "state_changed": old["epistemic_state"] != new["epistemic_state"],
         "new_evidence_ids": sorted(
-            set(new.get("supporting_evidence_ids", ()))
-            | set(new.get("refuting_evidence_ids", ()))
-            | set(new.get("contextual_evidence_ids", ()))
-            - (
+            (
+                set(new.get("supporting_evidence_ids", ()))
+                | set(new.get("refuting_evidence_ids", ()))
+                | set(new.get("contextual_evidence_ids", ()))
+            ) - (
                 set(old.get("supporting_evidence_ids", ()))
                 | set(old.get("refuting_evidence_ids", ()))
                 | set(old.get("contextual_evidence_ids", ()))
