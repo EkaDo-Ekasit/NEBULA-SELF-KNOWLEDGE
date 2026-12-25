@@ -174,6 +174,8 @@ def analyze_repository_review_intuition(workflow: dict[str, Any]) -> dict:
         if not all(isinstance(value, str) and value.strip()
                    for value in (finding, task_id, task_type, priority)):
             raise ValueError("review task is missing a valid finding or task reference")
+        if priority not in {"LOW", "MEDIUM", "HIGH"}:
+            raise ValueError("review task has an unsupported priority")
         task_refs.setdefault(finding, []).append({
             "task_id": task_id, "task_type": task_type, "priority": priority,
         })
@@ -222,7 +224,7 @@ def analyze_repository_review_intuition(workflow: dict[str, Any]) -> dict:
     assessment = analyze_intuition_signals(observations)
     return {
         **assessment,
-        "schema": "nebula.mintra_repository_review_intuition/1",
+        "integration_schema": "nebula.mintra_repository_review_intuition/1",
         "source_workflow_id": workflow.get("workflow_id"),
         "source_report_schema": report["schema"],
         "source_review_plan_id": plan.get("plan_id"),
