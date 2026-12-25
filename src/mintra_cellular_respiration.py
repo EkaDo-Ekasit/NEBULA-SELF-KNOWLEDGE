@@ -253,6 +253,41 @@ class MintraCellularRespirationKnowledge:
         )
         return MintraRequest(message=message, evidence=evidence)
 
+
+    def energy_balance_per_glucose(self) -> dict:
+        """Return conventional bookkeeping with explicitly qualified ATP yield."""
+        return {
+            "schema": "nebula.mintra_cellular_respiration_energy_balance/1",
+            "basis": "ONE_GLUCOSE_COMPLETELY_OXIDIZED_AEROBICALLY_IN_EUKARYOTIC_CELLS",
+            "glycolysis_net_atp": 2,
+            "pyruvate_dehydrogenase_atp": 0,
+            "citric_acid_cycle_gtp_or_atp_equivalents": 2,
+            "total_substrate_level_atp_equivalents": 4,
+            "total_nadh": 10,
+            "total_fadh2": 2,
+            "approximate_atp_per_nadh": 2.5,
+            "approximate_atp_per_fadh2": 1.5,
+            "approximate_oxidative_phosphorylation_atp": "26-28",
+            "approximate_total_atp": "30-32",
+            "knowledge_status": KNOWLEDGE_STATUS,
+            "calculation_note": (
+                "The range reflects different shuttles for cytosolic NADH and "
+                "variable transport/leak/coupling costs; it is not a guaranteed "
+                "yield for every cell or condition."
+            ),
+            "excluded_from_fixed_yield": [
+                "variable substrate entry and redox shuttles",
+                "proton leak and uncoupling",
+                "ATP/ADP and phosphate transport costs",
+                "biosynthetic diversion of pathway intermediates",
+                "cell-type and physiological-state differences",
+            ],
+            "source_ids": [
+                "OPENSTAX_BIOLOGY_2E_CH7_SUMMARY",
+                "NCBI_MOLECULAR_BIOLOGY_OF_CELL_MITOCHONDRION",
+            ],
+        }
+
     def ask(self, question: str, *, topic_ids: Iterable[str] | None = None):
         """Pass a prepared evidence-bounded question to the same injected MINTRAAgent."""
         return self.agent.process(
