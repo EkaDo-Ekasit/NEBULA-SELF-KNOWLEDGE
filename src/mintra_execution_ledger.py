@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 
 
@@ -30,6 +31,14 @@ class SqliteExecutionLedger:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
         return connection
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+        finally:
+            connection.close()
 
     @staticmethod
     def _timestamp(value):
@@ -54,7 +63,7 @@ class SqliteExecutionLedger:
             raise ValueError(name + " must be a lowercase SHA-256 digest")
 
     def initialize(self):
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS mintra_execution_ledger_events (
                     event_id TEXT PRIMARY KEY,
@@ -101,7 +110,7 @@ class SqliteExecutionLedger:
             "execution_status": "RESERVED",
         }
         event_id = self._digest(row_data)
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             match = db.execute("""
                 SELECT * FROM mintra_execution_ledger_events
@@ -150,7 +159,7 @@ class SqliteExecutionLedger:
             "execution_result_sha256": execution_result_sha256, "error_type": error_type,
         }
         event_id = self._digest(payload)
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             reservation = db.execute("""
                 SELECT 1 FROM mintra_execution_ledger_events
@@ -177,7 +186,7 @@ class SqliteExecutionLedger:
         return {"persisted": True, "event_id": event_id}
 
     def get_events(self, action_id):
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute("""
                 SELECT * FROM mintra_execution_ledger_events
                 WHERE action_id=? ORDER BY rowid
