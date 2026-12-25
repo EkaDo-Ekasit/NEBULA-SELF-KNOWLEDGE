@@ -301,3 +301,23 @@ def record_reviewed_search_access_outcome(
             "No endpoint is contacted and no provider configuration, credentials, or model weights are changed.",
         ),
     }
+
+
+class MintraSearchSourceLearning:
+    """Agent-bound facade for MINTRA's reviewed search-source learning workflow."""
+
+    def __init__(self, agent: ReviewedLearningAgent) -> None:
+        if not callable(getattr(agent, "record_learning_feedback", None)):
+            raise TypeError("agent must expose MINTRA's reviewed learning interface")
+        if not callable(getattr(agent, "propose_learning_from_experience", None)):
+            raise TypeError("agent must expose MINTRA's learning proposal interface")
+        self.agent = agent
+
+    def discover(self, catalog: Sequence[dict], *,
+                 required_capabilities: Sequence[str] = ("WEB_SEARCH",)) -> SearchAccessPlan:
+        return discover_search_access_paths(
+            catalog, required_capabilities=required_capabilities
+        )
+
+    def record_reviewed_outcome(self, plan: SearchAccessPlan | dict, **review: object) -> dict:
+        return record_reviewed_search_access_outcome(self.agent, plan, **review)
