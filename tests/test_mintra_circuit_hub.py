@@ -6,6 +6,8 @@ from src.mintra_camera_circuit import MintraCameraCircuit
 from src.mintra_external_first_search import MintraExternalFirstSearchCircuit
 from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_image_editing_circuit import MintraImageEditingCircuit
+from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
+from src.mintra_file_data_management import MintraFileDataManagementCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
@@ -63,7 +65,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE", "IMAGE_EDITING")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE", "IMAGE_EDITING", "FILE_DATA_MANAGEMENT")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
@@ -75,6 +77,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertFalse(report.media_captured)
         self.assertFalse(report.persisted_by_hub)
         self.assertFalse(report.image_editing_circuit_connected)
+        self.assertFalse(report.file_data_management_circuit_connected)
 
     def test_cellular_respiration_knowledge_must_share_same_agent(self):
         other = MINTRAAgent(FakeProvider())
@@ -310,6 +313,61 @@ class MintraCircuitHubTests(unittest.TestCase):
             hub.inspect_image_editing()
         with self.assertRaises(RuntimeError):
             hub.edit_image(b"image")
+
+
+
+    def test_hub_routes_file_data_management_through_shared_device_access(self):
+        class Files:
+            def is_scope_granted(self, *, scope_id):
+                return True
+            def list_files(self, *, scope_id):
+                return [{"file_id": "file-1", "name": "notes.txt",
+                         "size": 4, "mime_type": "text/plain"}]
+            def read_file(self, *, file_id):
+                return b"data"
+
+        access = MintraDeviceFileAccessCircuit([("test-provider", Files())])
+        manager = MintraFileDataManagementCircuit(access)
+        hub = MintraCircuitHub(
+            self.agent, device_files=access, file_data_management=manager
+        )
+        report = hub.inspect()
+        self.assertIn("FILE_DATA_MANAGEMENT", report.connected_circuits)
+        self.assertTrue(report.file_data_management_circuit_connected)
+        listing = hub.list_managed_files(
+            provider_id="test-provider", scope_id="picked",
+            user_authorized=True,
+        )
+        row = listing["files"][0]
+        indexed = hub.index_managed_file(
+            file_metadata=row, access_token=row["access_token"],
+            user_authorized=True,
+        )
+        self.assertEqual(indexed["status"], "INDEXED")
+        self.assertEqual(hub.search_managed_files("notes")["match_count"], 1)
+        self.assertFalse(hub.inspect_file_data_management()["content_retained_by_circuit"])
+
+    def test_file_data_management_requires_exact_shared_device_file_circuit(self):
+        class Files:
+            def is_scope_granted(self, *, scope_id):
+                return True
+            def list_files(self, *, scope_id):
+                return []
+            def read_file(self, *, file_id):
+                return b""
+
+        first = MintraDeviceFileAccessCircuit([("one", Files())])
+        second = MintraDeviceFileAccessCircuit([("two", Files())])
+        manager = MintraFileDataManagementCircuit(first)
+        with self.assertRaises(ValueError):
+            MintraCircuitHub(self.agent, device_files=second, file_data_management=manager)
+
+    def test_file_data_management_methods_require_configuration(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.inspect_file_data_management()
+        with self.assertRaises(RuntimeError):
+            hub.search_managed_files("anything")
 
 
 if __name__ == "__main__":
