@@ -18,6 +18,7 @@ from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 from src.mintra_currency_knowledge import MintraCurrencyKnowledge
+from src.mintra_programming_language_knowledge import MintraProgrammingLanguageKnowledge
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class MintraCircuitHubResult:
     time_source_connected: bool
     cellular_respiration_knowledge_connected: bool
     currency_knowledge_connected: bool
+    programming_language_knowledge_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -56,6 +58,7 @@ class MintraCircuitHub:
         time: MintraTimeCircuit | None = None,
         cellular_respiration: MintraCellularRespirationKnowledge | None = None,
         currency: MintraCurrencyKnowledge | None = None,
+        programming_languages: MintraProgrammingLanguageKnowledge | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -68,6 +71,7 @@ class MintraCircuitHub:
             "TIME": (time, MintraTimeCircuit),
             "CELLULAR_RESPIRATION": (cellular_respiration, MintraCellularRespirationKnowledge),
             "CURRENCY": (currency, MintraCurrencyKnowledge),
+            "PROGRAMMING_LANGUAGES": (programming_languages, MintraProgrammingLanguageKnowledge),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -86,6 +90,7 @@ class MintraCircuitHub:
         self.time_circuit = time
         self.cellular_respiration_knowledge = cellular_respiration
         self.currency_knowledge = currency
+        self.programming_language_knowledge = programming_languages
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -99,6 +104,7 @@ class MintraCircuitHub:
             ("TIME", self.time_circuit),
             ("CELLULAR_RESPIRATION", self.cellular_respiration_knowledge),
             ("CURRENCY", self.currency_knowledge),
+            ("PROGRAMMING_LANGUAGES", self.programming_language_knowledge),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -113,6 +119,7 @@ class MintraCircuitHub:
             time_source_connected=self.time_circuit is not None,
             cellular_respiration_knowledge_connected=self.cellular_respiration_knowledge is not None,
             currency_knowledge_connected=self.currency_knowledge is not None,
+            programming_language_knowledge_connected=self.programming_language_knowledge is not None,
         )
 
     def search(self, query: str, **authorization_and_query_options: Any):
@@ -267,3 +274,42 @@ class MintraCircuitHub:
         if self.currency_knowledge is None:
             raise RuntimeError("MINTRA currency knowledge is not configured")
         return self.currency_knowledge.ask(question, topic_ids=topic_ids)
+
+
+    def programming_languages(self):
+        """List language profiles with source references and explicit caveats."""
+        if self.programming_language_knowledge is None:
+            raise RuntimeError("MINTRA programming-language knowledge is not configured")
+        return self.programming_language_knowledge.list_languages()
+
+    def programming_language(self, language_id: str):
+        """Retrieve one programming-language profile."""
+        if self.programming_language_knowledge is None:
+            raise RuntimeError("MINTRA programming-language knowledge is not configured")
+        return self.programming_language_knowledge.get_language(language_id)
+
+    def programming_language_topics(self):
+        """List language-neutral programming concepts."""
+        if self.programming_language_knowledge is None:
+            raise RuntimeError("MINTRA programming-language knowledge is not configured")
+        return self.programming_language_knowledge.list_topics()
+
+    def search_programming_language(self, query: str):
+        """Search the local programming-language knowledge catalog."""
+        if self.programming_language_knowledge is None:
+            raise RuntimeError("MINTRA programming-language knowledge is not configured")
+        return self.programming_language_knowledge.search_topics(query)
+
+    def prepare_programming_language_request(self, question: str, *, topic_ids=None):
+        """Prepare provenance-labelled programming knowledge for the shared agent."""
+        if self.programming_language_knowledge is None:
+            raise RuntimeError("MINTRA programming-language knowledge is not configured")
+        return self.programming_language_knowledge.prepare_agent_request(
+            question, topic_ids=topic_ids
+        )
+
+    def ask_programming_language(self, question: str, *, topic_ids=None):
+        """Route a programming-language question to the existing shared agent."""
+        if self.programming_language_knowledge is None:
+            raise RuntimeError("MINTRA programming-language knowledge is not configured")
+        return self.programming_language_knowledge.ask(question, topic_ids=topic_ids)
