@@ -1394,3 +1394,80 @@ class MintraRecoveryOwnerDecisionAgentTests(unittest.TestCase):
                 decision_at="2026-12-25T04:10:00+00:00",
                 recorded_at="2026-12-25T04:11:00+00:00",
                 expires_at="2026-12-25T05:00:00+00:00")
+
+
+class MintraVerifiedOwnerAuthorizationTests(unittest.TestCase):
+    def test_verifier_must_confirm_exact_bound_claims_before_recording(self):
+        import os
+        import tempfile
+        from src.mintra_execution_ledger import SqliteExecutionLedger
+
+        class FixtureVerifier:
+            def verify_owner_authorization(self, *, authorization_evidence,
+                                           expected_claims, evaluated_at):
+                if authorization_evidence != b"synthetic-fixture":
+                    return {"verified": False}
+                return dict(expected_claims, verified=True,
+                            verifier_id="SYNTHETIC_TEST_VERIFIER")
+
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SqliteExecutionLedger(os.path.join(directory, "ledger.sqlite3"))
+            ledger.reserve(action_id="verified-owner-action", adapter_id="github",
+                           idempotency_key_sha256=None, request_sha256="a" * 64,
+                           recorded_at="2026-12-25T04:00:00+00:00")
+            ledger.record_reconciliation(
+                action_id="verified-owner-action", operator_id="operator-1",
+                disposition="NO_REMOTE_EFFECT_CONFIRMED",
+                evidence_reference_sha256="b" * 64,
+                recorded_at="2026-12-25T04:01:00+00:00")
+            proposal = MINTRAAgent.build_recovery_proposal(
+                ledger, action_id="verified-owner-action", request_sha256="a" * 64,
+                evidence_content=b"fixture evidence",
+                evidence_source_uri="https://evidence.example/verified",
+                target_state="NO_REMOTE_EFFECT_OBSERVED",
+                evidence_observed_at="2026-12-25T04:02:00+00:00",
+                operator_id="operator-1",
+                recorded_at="2026-12-25T04:03:00+00:00")
+            rejected = MINTRAAgent.record_verified_recovery_owner_decision(
+                ledger, verifier=FixtureVerifier(), authorization_evidence=b"bad",
+                proposal_id=proposal["proposal_id"], action_id="verified-owner-action",
+                request_sha256="a" * 64, owner_id="owner-1", decision="APPROVE",
+                authorization_reference_sha256="d" * 64,
+                decision_at="2026-12-25T04:10:00+00:00",
+                recorded_at="2026-12-25T04:11:00+00:00",
+                expires_at="2026-12-25T05:00:00+00:00")
+            self.assertFalse(rejected["decision_recorded"])
+            accepted = MINTRAAgent.record_verified_recovery_owner_decision(
+                ledger, verifier=FixtureVerifier(),
+                authorization_evidence=b"synthetic-fixture",
+                proposal_id=proposal["proposal_id"], action_id="verified-owner-action",
+                request_sha256="a" * 64, owner_id="owner-1", decision="APPROVE",
+                authorization_reference_sha256="d" * 64,
+                decision_at="2026-12-25T04:10:00+00:00",
+                recorded_at="2026-12-25T04:11:00+00:00",
+                expires_at="2026-12-25T05:00:00+00:00")
+            self.assertTrue(accepted["decision_recorded"])
+            self.assertEqual(accepted["verification_status"],
+                             "VERIFIED_BY_INJECTED_VERIFIER")
+            self.assertFalse(accepted["retry_authorized"])
+            self.assertFalse(accepted["execution_enabled"])
+            self.assertEqual(ledger.review_recovery_owner_decision(
+                proposal_id=proposal["proposal_id"],
+                evaluated_at="2026-12-25T04:12:00+00:00")["decision_status"], "APPROVE")
+
+    def test_mismatched_verifier_claims_fail_closed(self):
+        class MismatchVerifier:
+            def verify_owner_authorization(self, *, authorization_evidence,
+                                           expected_claims, evaluated_at):
+                claims = dict(expected_claims)
+                claims["request_sha256"] = "f" * 64
+                return dict(claims, verified=True, verifier_id="fixture")
+        with self.assertRaises(ValueError):
+            MINTRAAgent.record_verified_recovery_owner_decision(
+                object(), verifier=MismatchVerifier(), authorization_evidence="fixture",
+                proposal_id="p", action_id="a", request_sha256="a" * 64,
+                owner_id="owner", decision="APPROVE",
+                authorization_reference_sha256="b" * 64,
+                decision_at="2026-12-25T04:10:00+00:00",
+                recorded_at="2026-12-25T04:11:00+00:00",
+                expires_at="2026-12-25T05:00:00+00:00")

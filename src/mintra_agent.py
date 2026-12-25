@@ -2224,6 +2224,86 @@ class MINTRAAgent:
             "external_actions_executed": False,
         }
 
+
+    @staticmethod
+    def record_verified_recovery_owner_decision(
+            execution_ledger, *, verifier, authorization_evidence,
+            proposal_id, action_id, request_sha256, owner_id, decision,
+            authorization_reference_sha256, decision_at, recorded_at,
+            expires_at=None) -> dict:
+        """Verify an exact owner authorization at the host boundary before recording.
+
+        The injected verifier is a trust boundary: it must validate the actual
+        credential/signature, issuer, audience, revocation state, scope, expiry,
+        and exact request binding. This method validates the verifier's returned
+        binding but cannot make an untrusted verifier trustworthy.
+        """
+        verify = getattr(verifier, "verify_owner_authorization", None)
+        if not callable(verify):
+            raise ValueError("an injected owner authorization verifier is required")
+        if not isinstance(authorization_evidence, (str, bytes)) or not authorization_evidence:
+            raise ValueError("authorization_evidence must be non-empty opaque input")
+        expected = {
+            "proposal_id": proposal_id,
+            "action_id": action_id,
+            "request_sha256": request_sha256,
+            "principal_id": owner_id,
+            "decision": decision,
+            "approval_scope": "RECOVERY_OF_ORIGINAL_ACTION",
+            "authorization_reference_sha256": authorization_reference_sha256,
+            "expires_at": expires_at,
+        }
+        verification = verify(
+            authorization_evidence=authorization_evidence,
+            expected_claims=dict(expected),
+            evaluated_at=decision_at,
+        )
+        if not isinstance(verification, dict) or verification.get("verified") is not True:
+            return {
+                "schema": "nebula.mintra_owner_authorization_verification/1",
+                "verification_status": "REJECTED",
+                "owner_identity_authenticated": False,
+                "authorization_reference_verified": False,
+                "decision_recorded": False,
+                "retry_authorized": False,
+                "execution_enabled": False,
+                "external_actions_executed": False,
+                "reason": "VERIFIER_DID_NOT_CONFIRM_AUTHORIZATION",
+            }
+        for claim, expected_value in expected.items():
+            if verification.get(claim) != expected_value:
+                raise ValueError("owner verifier returned a mismatched " + claim)
+        verifier_id = verification.get("verifier_id")
+        if not isinstance(verifier_id, str) or not verifier_id.strip():
+            raise ValueError("verified result must identify the verifier")
+        recorded = MINTRAAgent.record_recovery_owner_decision(
+            execution_ledger, proposal_id=proposal_id, action_id=action_id,
+            request_sha256=request_sha256, owner_id=owner_id,
+            decision=decision,
+            authorization_reference_sha256=authorization_reference_sha256,
+            decision_at=decision_at, recorded_at=recorded_at,
+            expires_at=expires_at,
+        )
+        return {
+            "schema": "nebula.mintra_owner_authorization_verification/1",
+            "verification_status": "VERIFIED_BY_INJECTED_VERIFIER",
+            "verifier_id": verifier_id,
+            "owner_identity_authenticated": True,
+            "authorization_reference_verified": True,
+            "verification_claims": expected,
+            "decision_recorded": True,
+            "decision_event_id": recorded["event_id"],
+            "proposal_id": proposal_id,
+            "retry_authorized": False,
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "limitations": [
+                "Authentication assurance depends on the injected verifier's implementation, trust roots, key management, revocation checks, and deployment configuration.",
+                "The verifier response is not a substitute for cryptographic verification; a test fixture or caller-controlled verifier provides no production identity assurance.",
+                "A verified approval records a decision only and never authorizes retry or execution.",
+            ],
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
