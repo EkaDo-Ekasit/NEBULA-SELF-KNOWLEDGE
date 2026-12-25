@@ -110,7 +110,7 @@ class MintraAgentTests(unittest.TestCase):
     def test_evidence_consensus_detects_conflicting_directions_without_deciding_truth(self):
         evidence = [
             EvidenceItem("source-a", "SOURCE_VERIFIED", "Source A"),
-            EvidenceItem("source-b", "COMPANY_REPORTED", "Source B"),
+            EvidenceItem("source-b", "SOURCE_UNVERIFIED", "Source B"),
         ]
         observations = [
             {"observation_id": "obs-a", "claim_id": "claim-1",
