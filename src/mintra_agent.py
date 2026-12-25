@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 import hashlib
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Protocol, Sequence
 
 
@@ -1388,6 +1388,245 @@ class MINTRAAgent:
             canonical_decision.encode("utf-8")
         ).hexdigest()
         return decision_record
+
+
+    @staticmethod
+    def _action_audit_entry_hash(entry: dict) -> str:
+        payload = {key: value for key, value in entry.items() if key != "entry_hash"}
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @classmethod
+    def verify_action_audit_trail(cls, entries: list[dict]) -> dict:
+        """Verify action-audit sequence and hash links; this is not external anchoring."""
+        if not isinstance(entries, list):
+            return {
+                "valid": False, "entry_count": 0, "failure_index": None,
+                "failure_reason": "TRAIL_MUST_BE_A_LIST",
+            }
+        previous_hash = "GENESIS"
+        seen_audit_ids = set()
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                reason = "ENTRY_MUST_BE_AN_OBJECT"
+            elif entry.get("schema") != "nebula.mintra_action_audit_entry/1":
+                reason = "UNSUPPORTED_ENTRY_SCHEMA"
+            elif entry.get("sequence") != index + 1:
+                reason = "INVALID_SEQUENCE"
+            elif entry.get("previous_entry_hash") != previous_hash:
+                reason = "BROKEN_PREVIOUS_HASH_LINK"
+            elif not isinstance(entry.get("audit_id"), str) or not entry["audit_id"].strip():
+                reason = "INVALID_AUDIT_ID"
+            elif entry["audit_id"] in seen_audit_ids:
+                reason = "DUPLICATE_AUDIT_ID"
+            else:
+                try:
+                    expected_hash = cls._action_audit_entry_hash(entry)
+                except (TypeError, ValueError):
+                    reason = "ENTRY_NOT_CANONICAL_JSON"
+                else:
+                    reason = None if entry.get("entry_hash") == expected_hash else "ENTRY_HASH_MISMATCH"
+            if reason:
+                return {
+                    "valid": False, "entry_count": len(entries),
+                    "failure_index": index, "failure_reason": reason,
+                    "last_valid_entry_hash": previous_hash,
+                }
+            seen_audit_ids.add(entry["audit_id"])
+            previous_hash = entry["entry_hash"]
+        return {
+            "valid": True,
+            "entry_count": len(entries),
+            "failure_index": None,
+            "failure_reason": None,
+            "final_entry_hash": previous_hash,
+            "integrity_scope": "CANONICAL_CONTENT_AND_CHAIN_CONTINUITY_ONLY",
+            "external_anchor_verification": "NOT_PERFORMED",
+            "audit_persistence": "NOT_PERFORMED",
+        }
+
+    @classmethod
+    def append_action_audit_trail(
+        cls,
+        existing_entries: list[dict],
+        audit_records: list[dict],
+    ) -> dict:
+        """Append policy decision records to a separate in-memory action audit chain."""
+        if not isinstance(existing_entries, list) or not isinstance(audit_records, list):
+            raise ValueError("existing_entries and audit_records must be lists")
+        prior = cls.verify_action_audit_trail(existing_entries)
+        if not prior["valid"]:
+            raise ValueError(
+                f"existing action audit trail is invalid at index "
+                f"{prior['failure_index']}: {prior['failure_reason']}"
+            )
+        try:
+            trail = json.loads(json.dumps(
+                existing_entries, ensure_ascii=False, allow_nan=False
+            ))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("existing action audit trail must contain JSON values") from exc
+        seen_ids = {entry["audit_id"] for entry in trail}
+        previous_hash = prior["final_entry_hash"]
+        appended = []
+        for record in audit_records:
+            if not isinstance(record, dict):
+                raise ValueError("each action audit record must be an object")
+            required = (
+                "audit_id", "recorded_at", "action_id", "request_sha256",
+                "adapter_id", "authority_decision",
+            )
+            if any(key not in record for key in required):
+                raise ValueError("action audit record is missing required fields")
+            for key in ("audit_id", "recorded_at", "action_id", "request_sha256", "adapter_id"):
+                if not isinstance(record[key], str) or not record[key].strip():
+                    raise ValueError(f"{key} must be a non-empty string")
+            if record["audit_id"] in seen_ids:
+                raise ValueError(f"duplicate audit_id: {record['audit_id']}")
+            if not isinstance(record["authority_decision"], dict):
+                raise ValueError("authority_decision must be an object")
+            try:
+                parsed_time = datetime.fromisoformat(record["recorded_at"].replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("recorded_at must be ISO-8601") from exc
+            if parsed_time.tzinfo is None or parsed_time.utcoffset() is None:
+                raise ValueError("recorded_at must include a timezone offset")
+            entry = {
+                "schema": "nebula.mintra_action_audit_entry/1",
+                "sequence": len(trail) + 1,
+                "audit_id": record["audit_id"],
+                "recorded_at": record["recorded_at"],
+                "action_id": record["action_id"],
+                "request_sha256": record["request_sha256"],
+                "adapter_id": record["adapter_id"],
+                "authority_decision": record["authority_decision"],
+                "previous_entry_hash": previous_hash,
+                "execution_performed": False,
+                "external_action_executed": False,
+            }
+            entry["entry_hash"] = cls._action_audit_entry_hash(entry)
+            trail.append(entry)
+            appended.append(entry)
+            seen_ids.add(record["audit_id"])
+            previous_hash = entry["entry_hash"]
+        return {
+            "schema": "nebula.mintra_action_audit_trail/1",
+            "entries": trail,
+            "appended_count": len(appended),
+            "appended_entries": appended,
+            "verification": cls.verify_action_audit_trail(trail),
+            "persistence": "NOT_PERFORMED_IN_MEMORY_RESULT_ONLY",
+            "external_anchor_verification": "NOT_PERFORMED",
+            "external_actions_executed": False,
+        }
+
+    @classmethod
+    def evaluate_registered_action(
+        cls,
+        action_request: dict,
+        authority_policy: dict,
+        adapter_registry_records: list[dict],
+        existing_audit_entries: list[dict] | None = None,
+        action_approval: dict | None = None,
+        recorded_at: str | None = None,
+    ) -> dict:
+        """Connect explicit adapter registry, authority evaluation, and action audit.
+
+        Registry entries are supplied by the caller and are declarations, not
+        independently authenticated live permissions. This method never calls
+        an adapter or executes the requested external action.
+        """
+        if not isinstance(action_request, dict):
+            raise ValueError("action_request must be an object")
+        if not isinstance(adapter_registry_records, list) or any(
+            not isinstance(item, dict) for item in adapter_registry_records
+        ):
+            raise ValueError("adapter_registry_records must be a list of objects")
+        adapter_id = action_request.get("adapter_id")
+        if not isinstance(adapter_id, str) or not adapter_id.strip():
+            raise ValueError("action_request requires a non-empty adapter_id")
+        matches = []
+        seen_adapter_ids = set()
+        for item in adapter_registry_records:
+            current_id = item.get("adapter_id")
+            if not isinstance(current_id, str) or not current_id.strip():
+                raise ValueError("each adapter registry entry requires adapter_id")
+            if current_id in seen_adapter_ids:
+                raise ValueError(f"duplicate adapter_id in registry: {current_id}")
+            seen_adapter_ids.add(current_id)
+            if current_id == adapter_id:
+                matches.append(item)
+        if len(matches) > 1:
+            raise ValueError("adapter registry match must be unique")
+        if matches:
+            entry = matches[0]
+            supported = entry.get("supported_action_types", [])
+            if not isinstance(supported, list) or any(not isinstance(x, str) for x in supported):
+                raise ValueError("supported_action_types must be a list of strings")
+            adapter_capability = {
+                "adapter_id": adapter_id,
+                "connected": entry.get("status") == "CONNECTED" and entry.get("enabled") is True,
+                "permission_verified": entry.get("permission_verified") is True,
+                "supported_action_types": supported,
+                "registry_evidence_status": entry.get("evidence_status", "SOURCE_UNVERIFIED"),
+            }
+        else:
+            adapter_capability = {
+                "adapter_id": adapter_id,
+                "connected": False,
+                "permission_verified": False,
+                "supported_action_types": [],
+                "registry_evidence_status": "NOT_AVAILABLE",
+            }
+
+        decision = cls.evaluate_external_action_authority(
+            action_request=action_request,
+            authority_policy=authority_policy,
+            adapter_capability=adapter_capability,
+            action_approval=action_approval,
+        )
+        timestamp = recorded_at or datetime.now(timezone.utc).isoformat()
+        audit_identity = {
+            "decision_id": decision["decision_id"],
+            "recorded_at": timestamp,
+            "action_id": decision["action_id"],
+            "adapter_id": adapter_id,
+        }
+        audit_id = hashlib.sha256(json.dumps(
+            audit_identity, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")).hexdigest()
+        audit = cls.append_action_audit_trail(
+            existing_entries=[] if existing_audit_entries is None else existing_audit_entries,
+            audit_records=[{
+                "audit_id": audit_id,
+                "recorded_at": timestamp,
+                "action_id": decision["action_id"],
+                "request_sha256": decision["request_sha256"],
+                "adapter_id": adapter_id,
+                "authority_decision": decision,
+            }],
+        )
+        return {
+            "schema": "nebula.mintra_registered_action_review/1",
+            "authority_decision": decision,
+            "action_audit_trail": audit,
+            "execution_status": "NOT_EXECUTED_POLICY_AND_AUDIT_ONLY",
+            "adapter_registry_status": (
+                "MATCHED_DECLARATION" if matches else "ADAPTER_NOT_REGISTERED"
+            ),
+            "adapter_registry_evidence_status": adapter_capability["registry_evidence_status"],
+            "external_action_executed": False,
+            "limitations": [
+                "Adapter registry records are caller-supplied declarations and are not independently authenticated.",
+                "This circuit evaluates policy and appends an in-memory audit record; it does not invoke an adapter.",
+                "Audit hash chaining detects changes relative to a trusted prior digest but does not authenticate identity or externally anchor history.",
+                "A separately implemented executor and durable append-only audit store are not included.",
+            ],
+        }
 
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
