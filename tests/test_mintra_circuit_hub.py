@@ -9,6 +9,7 @@ from src.mintra_image_editing_circuit import MintraImageEditingCircuit
 from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
 from src.mintra_file_data_management import MintraFileDataManagementCircuit
 from src.mintra_video_editing_circuit import MintraVideoEditingCircuit
+from src.mintra_bluetooth_auto_connect import MintraBluetoothAutoConnectCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
@@ -71,7 +72,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE", "IMAGE_EDITING", "FILE_DATA_MANAGEMENT", "VIDEO_EDITING")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE", "IMAGE_EDITING", "FILE_DATA_MANAGEMENT", "VIDEO_EDITING", "BLUETOOTH_AUTO_CONNECT")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
@@ -85,6 +86,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertFalse(report.image_editing_circuit_connected)
         self.assertFalse(report.file_data_management_circuit_connected)
         self.assertFalse(report.video_editing_circuit_connected)
+        self.assertFalse(report.bluetooth_auto_connect_circuit_connected)
 
     def test_hub_routes_video_editing(self):
         circuit = MintraVideoEditingCircuit(FakeVideoRenderer())
@@ -99,6 +101,29 @@ class MintraCircuitHubTests(unittest.TestCase):
             video_editing_enabled=True, adapter_authorized=True,
         )
         self.assertEqual(result.status, "EDITED_VIDEO_READY")
+
+    def test_hub_routes_bluetooth_auto_connect(self):
+        class FakeBluetooth:
+            def bluetooth_enabled(self): return True
+            def has_scan_permission(self): return True
+            def has_connect_permission(self): return True
+            def discover(self, *, timeout_seconds):
+                return [{"device_id": "bonded", "name": "Speaker"}]
+            def is_bonded(self, *, device_id): return True
+            def connect(self, *, device_id): return True
+            def disconnect(self, *, device_id): return True
+
+        circuit = MintraBluetoothAutoConnectCircuit(
+            FakeBluetooth(), approved_device_ids=("bonded",)
+        )
+        hub = MintraCircuitHub(self.agent, bluetooth_auto_connect=circuit)
+        self.assertTrue(hub.inspect().bluetooth_auto_connect_circuit_connected)
+        self.assertTrue(hub.inspect_bluetooth_auto_connect()["requires_existing_os_bond"])
+        result = hub.discover_and_connect_bluetooth(
+            physical_user_gesture=True, user_authorized=True,
+            auto_connect_enabled=True,
+        )
+        self.assertEqual(result.status, "CONNECTED")
 
     def test_cellular_respiration_knowledge_must_share_same_agent(self):
         other = MINTRAAgent(FakeProvider())
