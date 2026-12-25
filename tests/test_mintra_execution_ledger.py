@@ -61,3 +61,45 @@ class SqliteExecutionLedgerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_pending_reservation_is_listed_until_confirmed_reconciliation(self):
+        self.ledger.reserve(
+            action_id="action-pending", adapter_id="github",
+            idempotency_key_sha256=None, request_sha256="a" * 64,
+            recorded_at="2026-12-25T04:00:00+00:00")
+        pending = self.ledger.list_pending_reconciliation()
+        self.assertEqual([item["action_id"] for item in pending], ["action-pending"])
+        recorded = self.ledger.record_reconciliation(
+            action_id="action-pending", operator_id="operator-1",
+            disposition="UNRESOLVED", evidence_reference_sha256="e" * 64,
+            recorded_at="2026-12-25T04:01:00+00:00")
+        self.assertFalse(recorded["retry_authorized"])
+        self.assertEqual(self.ledger.list_pending_reconciliation()[0]["latest_disposition"],
+                         "UNRESOLVED")
+        self.ledger.record_reconciliation(
+            action_id="action-pending", operator_id="operator-1",
+            disposition="NO_REMOTE_EFFECT_CONFIRMED",
+            evidence_reference_sha256="f" * 64,
+            recorded_at="2026-12-25T04:02:00+00:00")
+        self.assertEqual(self.ledger.list_pending_reconciliation(), [])
+
+    def test_reconciliation_requires_reservation_and_is_append_only(self):
+        with self.assertRaises(ValueError):
+            self.ledger.record_reconciliation(
+                action_id="missing", operator_id="operator-1",
+                disposition="UNRESOLVED", evidence_reference_sha256="e" * 64,
+                recorded_at="2026-12-25T04:00:00+00:00")
+        self.ledger.reserve(
+            action_id="action-reconcile", adapter_id="github",
+            idempotency_key_sha256=None, request_sha256="a" * 64,
+            recorded_at="2026-12-25T04:00:00+00:00")
+        self.ledger.record_reconciliation(
+            action_id="action-reconcile", operator_id="operator-1",
+            disposition="UNRESOLVED", evidence_reference_sha256="e" * 64,
+            recorded_at="2026-12-25T04:01:00+00:00")
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE mintra_execution_reconciliation_events SET disposition='REMOTE_EFFECT_CONFIRMED'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM mintra_execution_reconciliation_events")
