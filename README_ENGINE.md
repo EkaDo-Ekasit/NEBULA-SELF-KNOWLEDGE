@@ -191,3 +191,10 @@ print(check)
 Each entry includes a sequence number, previous-entry hash, and SHA-256 digest of canonical JSON content. Verification checks the entry content, sequence, and chain links. Supported review statuses are `REFERENCE_CHECKED`, `SOURCE_CHECK_REQUIRED`, `SOURCE_UNAVAILABLE`, `DISPUTED`, and `NOT_ASSESSED`. Timestamps must be ISO-8601 with a timezone.
 
 The trail is returned in memory only; no file or GitHub snapshot is written. Hash chaining can reveal changes relative to a trusted prior digest, but does not authenticate reviewer identity, prove source authenticity, or prevent an attacker from recomputing the entire chain. Durable append-only storage and external anchoring require a separately authorized system.
+
+
+### MINTRA claim-to-evidence traceability
+
+The existing MINTRA agent can build a deterministic traceability report from an evidence consensus report and an optional verified evidence review trail. It links each claim to its observations, catalog evidence identifiers, and matching review entries. Unknown evidence references and review records without a claim reference remain visible.
+
+Traceability status describes the completeness of identifier paths only. A review entry is not independently authenticated, a source URI is not proof of authenticity, and the report does not decide whether evidence logically supports a proposition. The operation is in-memory and read-only; it does not fetch sources, persist snapshots, invoke a provider, or perform external actions.

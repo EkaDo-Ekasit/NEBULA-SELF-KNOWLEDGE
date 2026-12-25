@@ -147,3 +147,13 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Timestamps must be ISO-8601 and timezone-aware.
 - The trail is in-memory only. No file, JSONL snapshot, GitHub write, provider, network, or external action is invoked.
 - Hash chaining is not reviewer authentication or source verification. Without a trusted external anchor, a fully recomputed chain cannot prove that prior history was not replaced.
+
+
+## MINTRA claim-to-evidence traceability
+
+- `MINTRAAgent.build_claim_traceability()` composes the existing evidence consensus output with an optional evidence review trail.
+- It maps claim IDs to observation IDs, evidence catalog IDs, and matching review-trail entries while preserving unknown references.
+- It flags review-trail evidence that is not referenced by any claim in the supplied consensus report.
+- Traceability statuses describe reference-path coverage only; they are not truth, quality, authenticity, or confidence judgments.
+- The supplied review trail must pass the existing hash-chain verifier. This still does not authenticate reviewer identity or anchor historical integrity externally.
+- The report is deterministic, in-memory, and read-only; no URL fetching, persistence, provider invocation, network, merge, deployment, or external action is performed.

@@ -346,6 +346,57 @@ class MintraAgentTests(unittest.TestCase):
                 [{"schema": "invalid"}], []
             )
 
+
+    def test_claim_traceability_links_claim_observations_evidence_and_review(self):
+        evidence = [
+            EvidenceItem("source-a", "SOURCE_UNVERIFIED", "Source A", "https://example.org/a"),
+            EvidenceItem("source-b", "NOT_AVAILABLE", "Source B"),
+        ]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a"]},
+            {"observation_id": "obs-b", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "CONTRADICTS",
+             "evidence_ids": ["source-b"]},
+        ]
+        consensus = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        trail = MINTRAAgent.append_evidence_review_trail([], [{
+            "review_id": "review-a", "evidence_id": "source-a",
+            "reviewer_id": "reviewer-a", "reviewed_at": "2026-12-25T10:00:00Z",
+            "review_status": "SOURCE_CHECK_REQUIRED", "review_note": "Check source.",
+        }])
+        trace = MINTRAAgent.build_claim_traceability(consensus, trail["entries"])
+        claim = trace["claims"][0]
+        self.assertEqual(claim["claim_id"], "claim-1")
+        self.assertEqual(claim["trace_status"], "REFERENCE_PATH_WITHOUT_COMPLETE_REVIEW_RECORDS")
+        source_a = next(item for item in claim["evidence_paths"] if item["evidence_id"] == "source-a")
+        self.assertEqual(source_a["review_record_count"], 1)
+        self.assertEqual(source_a["review_records"][0]["review_id"], "review-a")
+        self.assertFalse(claim["truth_determined"])
+        self.assertFalse(trace["external_actions_executed"])
+
+    def test_claim_traceability_is_deterministic_and_flags_unknown_references(self):
+        evidence = [EvidenceItem("source-a", "SOURCE_UNVERIFIED", "Source A")]
+        observations = [
+            {"observation_id": "obs-a", "claim_id": "claim-1",
+             "proposition": "A proposition.", "position": "SUPPORTS",
+             "evidence_ids": ["source-a", "missing-source"]},
+        ]
+        consensus = MINTRAAgent().build_evidence_consensus(observations, evidence)
+        first = MINTRAAgent.build_claim_traceability(consensus)
+        second = MINTRAAgent.build_claim_traceability(consensus)
+        self.assertEqual(first["traceability_id"], second["traceability_id"])
+        self.assertEqual(first["claims"][0]["trace_status"], "UNKNOWN_EVIDENCE_REFERENCES_PRESENT")
+        self.assertEqual(first["claims"][0]["unknown_evidence_ids"], ["missing-source"])
+
+    def test_claim_traceability_rejects_invalid_consensus_or_review_trail(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_claim_traceability({"schema": "unknown"})
+        consensus = MINTRAAgent().build_evidence_consensus([], [])
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_claim_traceability(consensus, [{"schema": "invalid"}])
+
     def test_empty_message_is_rejected(self):
         with self.assertRaises(ValueError):
             MintraRequest("   ")
