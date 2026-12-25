@@ -127,3 +127,12 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Evidence statuses and source URIs are preserved without numeric confidence scoring or evidence weighting.
 - Consensus IDs are deterministic content identifiers, not authenticity proofs.
 - The workflow is in-memory and read-only; it invokes no provider, network, filesystem, persistence, or external action.
+
+
+## MINTRA evidence coverage audit
+
+- build_evidence_consensus() additionally emits an evidence_coverage traceability section.
+- It lists unused catalog evidence, unknown references, evidence without a source URI, and evidence reused across multiple claims.
+- Each catalog item records the claim IDs and observation directions that reference it.
+- These are review cues only: URI presence is not source verification; unused or reused evidence is not automatically invalid.
+- No URL fetching, evidence weighting, confidence scoring, truth determination, persistence, or external action is introduced.
