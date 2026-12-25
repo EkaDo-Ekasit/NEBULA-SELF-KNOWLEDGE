@@ -81,6 +81,62 @@ class SqliteLearningLedgerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             agent.propose_learning_from_experience()
 
+    def test_run_287_success_is_recorded_as_ci_validation_not_feedback(self):
+        result = self.ledger.record_ci_validation(
+            run_id=51706513860,
+            run_number=287,
+            repository="EkaDo-Ekasit/NEBULA-SELF-KNOWLEDGE",
+            commit_sha="98da234134f94ea064132fb76802bcfdf8422145",
+            workflow_name="NEBULA Self-Knowledge CI",
+            conclusion="success",
+            job_name="unit-tests",
+            job_conclusion="success",
+            run_url="https://github.com/EkaDo-Ekasit/NEBULA-SELF-KNOWLEDGE/actions/runs/51706513860",
+            observed_at="2026-12-25T02:04:53+00:00",
+        )
+        self.assertEqual(result["status"], "RECORDED")
+        self.assertEqual(result["event_type"], "CI_VALIDATION")
+        history = self.ledger.review_ci_validation_history()
+        self.assertEqual(history["validation_count"], 1)
+        self.assertEqual(history["events"][0]["run_number"], 287)
+        self.assertTrue(history["ledger_chain_valid"])
+        cycle = self.ledger.propose_learning()
+        self.assertEqual(cycle["ci_validation_count"], 1)
+        self.assertEqual(cycle["experience_count"], 0)
+        self.assertEqual(cycle["proposal_count"], 0)
+
+    def test_ci_validation_is_idempotent_and_part_of_append_only_chain(self):
+        args = dict(
+            run_id=51706513860, run_number=287,
+            repository="EkaDo-Ekasit/NEBULA-SELF-KNOWLEDGE",
+            commit_sha="98da234134f94ea064132fb76802bcfdf8422145",
+            workflow_name="NEBULA Self-Knowledge CI",
+            conclusion="success", job_name="unit-tests",
+            job_conclusion="success",
+            run_url="https://github.com/EkaDo-Ekasit/NEBULA-SELF-KNOWLEDGE/actions/runs/51706513860",
+            observed_at="2026-12-25T02:04:53+00:00",
+        )
+        first = self.ledger.record_ci_validation(**args)
+        second = self.ledger.record_ci_validation(**args)
+        self.assertEqual(first["feedback_id"], second["feedback_id"])
+        self.assertEqual(second["status"], "DUPLICATE_IGNORED")
+        self.assertEqual(self.ledger.verify_chain()["verified_event_count"], 1)
+
+    def test_agent_exposes_ci_validation_learning_circuit(self):
+        agent = MINTRAAgent(learning_ledger=self.ledger)
+        recorded = agent.record_ci_validation(
+            run_id=51706513860, run_number=287,
+            repository="EkaDo-Ekasit/NEBULA-SELF-KNOWLEDGE",
+            commit_sha="98da234134f94ea064132fb76802bcfdf8422145",
+            workflow_name="NEBULA Self-Knowledge CI",
+            conclusion="success", job_name="unit-tests",
+            job_conclusion="success",
+            run_url="https://github.com/EkaDo-Ekasit/NEBULA-SELF-KNOWLEDGE/actions/runs/51706513860",
+            observed_at="2026-12-25T02:04:53+00:00",
+        )
+        self.assertEqual(recorded["event_type"], "CI_VALIDATION")
+        self.assertEqual(agent.review_ci_validation_history()["validation_count"], 1)
+
     def test_invalid_feedback_is_rejected(self):
         with self.assertRaises(ValueError):
             self.ledger.record_feedback(

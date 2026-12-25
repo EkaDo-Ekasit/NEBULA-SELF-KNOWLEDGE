@@ -157,6 +157,130 @@ class SqliteLearningLedger:
             "reviewer_assertion_authenticated": False,
         }
 
+    def record_ci_validation(
+            self, *, run_id: int, run_number: int, repository: str,
+            commit_sha: str, workflow_name: str, conclusion: str,
+            job_name: str, job_conclusion: str, run_url: str,
+            observed_at: str) -> dict:
+        """Append a CI result as validation evidence, never as reviewer feedback."""
+        if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
+            raise ValueError("run_id must be a positive integer")
+        if isinstance(run_number, bool) or not isinstance(run_number, int) or run_number <= 0:
+            raise ValueError("run_number must be a positive integer")
+        if not isinstance(repository, str) or not repository.strip() or len(repository) > 256:
+            raise ValueError("repository must be non-empty text within 256 characters")
+        if (not isinstance(commit_sha, str) or len(commit_sha) not in (40, 64)
+                or any(char not in "0123456789abcdef" for char in commit_sha)):
+            raise ValueError("commit_sha must be a lowercase Git SHA")
+        for name, value in (("workflow_name", workflow_name), ("job_name", job_name)):
+            if not isinstance(value, str) or not value.strip() or len(value) > 256:
+                raise ValueError(name + " must be non-empty text within 256 characters")
+        allowed_conclusions = {
+            "success", "failure", "cancelled", "timed_out", "action_required",
+            "neutral", "skipped", "stale", "startup_failure",
+        }
+        if conclusion not in allowed_conclusions or job_conclusion not in allowed_conclusions:
+            raise ValueError("unsupported GitHub Actions conclusion")
+        if (not isinstance(run_url, str) or len(run_url) > 2048
+                or not run_url.startswith("https://")):
+            raise ValueError("run_url must be an HTTPS URL")
+        _validate_time(observed_at)
+        payload = {
+            "schema": "nebula.mintra_ci_validation/1",
+            "event_type": "CI_VALIDATION",
+            "provider": "GITHUB_ACTIONS",
+            "run_id": run_id,
+            "run_number": run_number,
+            "repository": repository.strip(),
+            "commit_sha": commit_sha,
+            "workflow_name": workflow_name.strip(),
+            "conclusion": conclusion,
+            "job_name": job_name.strip(),
+            "job_conclusion": job_conclusion,
+            "run_url": run_url,
+            "observed_at": observed_at,
+            "result_independently_fetched_by_ledger": False,
+            "interpretation": "CALLER_SUPPLIED_CI_RESULT_RECORDED_AS_VALIDATION_EVIDENCE_ONLY",
+        }
+        payload_json = _canonical(payload)
+        feedback_id = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT event_sha256 FROM mintra_reviewed_experience_events WHERE feedback_id=?",
+                (feedback_id,),
+            ).fetchone()
+            if existing:
+                db.execute("COMMIT")
+                return {
+                    "feedback_id": feedback_id,
+                    "event_sha256": existing["event_sha256"],
+                    "status": "DUPLICATE_IGNORED",
+                    "persisted": True,
+                    "append_only": True,
+                    "event_type": "CI_VALIDATION",
+                }
+            previous = db.execute(
+                "SELECT event_sha256 FROM mintra_reviewed_experience_events "
+                "ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            previous_hash = previous["event_sha256"] if previous else None
+            event_sha256 = _digest({
+                "payload": payload,
+                "previous_event_sha256": previous_hash,
+            })
+            db.execute(
+                "INSERT INTO mintra_reviewed_experience_events "
+                "(feedback_id,payload_json,previous_event_sha256,event_sha256) "
+                "VALUES (?,?,?,?)",
+                (feedback_id, payload_json, previous_hash, event_sha256),
+            )
+            db.execute("COMMIT")
+        return {
+            "feedback_id": feedback_id,
+            "event_sha256": event_sha256,
+            "status": "RECORDED",
+            "persisted": True,
+            "append_only": True,
+            "event_type": "CI_VALIDATION",
+            "result_independently_fetched_by_ledger": False,
+        }
+
+    def review_ci_validation_history(self) -> dict:
+        """Read CI validation events from the same append-only hash chain."""
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT payload_json,event_sha256 FROM mintra_reviewed_experience_events "
+                "ORDER BY sequence"
+            ).fetchall()
+        events = []
+        for row in rows:
+            payload = json.loads(row["payload_json"])
+            if payload.get("schema") == "nebula.mintra_ci_validation/1":
+                events.append({
+                    "run_id": payload["run_id"],
+                    "run_number": payload["run_number"],
+                    "repository": payload["repository"],
+                    "commit_sha": payload["commit_sha"],
+                    "conclusion": payload["conclusion"],
+                    "job_name": payload["job_name"],
+                    "job_conclusion": payload["job_conclusion"],
+                    "event_sha256": row["event_sha256"],
+                })
+        chain = self.verify_chain()
+        return {
+            "schema": "nebula.mintra_ci_validation_history/1",
+            "validation_count": len(events),
+            "events": events,
+            "ledger_chain_valid": chain["valid"],
+            "ledger_event_count": chain["verified_event_count"],
+            "learning_rule_changes_applied": False,
+            "limitations": [
+                "The ledger records caller-supplied CI metadata and does not fetch GitHub Actions itself.",
+                "A recorded CI success validates the tested revision and workflow only; it does not prove runtime correctness or autonomous learning.",
+            ],
+        }
+
     def verify_chain(self) -> dict:
         with closing(self._connect()) as db:
             rows = db.execute(
@@ -197,8 +321,14 @@ class SqliteLearningLedger:
             ).fetchall()
 
         counts: dict[str, dict[str, int]] = {}
+        ci_validation_count = 0
         for row in rows:
             payload = json.loads(row["payload_json"])
+            if payload.get("schema") == "nebula.mintra_ci_validation/1":
+                ci_validation_count += 1
+                continue
+            if payload.get("schema") != "nebula.mintra_reviewed_experience/1":
+                continue
             pattern = payload["pattern_key"]
             counts.setdefault(pattern, {outcome: 0 for outcome in OUTCOMES})
             counts[pattern][payload["outcome"]] += 1
@@ -240,7 +370,9 @@ class SqliteLearningLedger:
         chain = self.verify_chain()
         return {
             "schema": "nebula.mintra_learning_cycle/1",
-            "experience_count": len(rows),
+            "experience_count": sum(sum(values.values()) for values in counts.values()),
+            "ledger_event_count": len(rows),
+            "ci_validation_count": ci_validation_count,
             "pattern_count": len(counts),
             "proposals": proposals,
             "proposal_count": len(proposals),
@@ -252,7 +384,8 @@ class SqliteLearningLedger:
             "automatic_weight_updates": False,
             "external_actions_executed": False,
             "limitations": [
-                "Only explicitly recorded reviewer feedback is considered; no background observation occurs.",
+                "Only explicitly recorded reviewer feedback informs pattern proposals; CI validation events are tracked separately and never counted as reviewer outcomes.",
+                "No background observation occurs; CI metadata must be explicitly supplied by an authorized caller.",
                 "Reviewer identity and outcome are caller-supplied declarations, not authenticated facts.",
                 "Evidence identifiers and their hash establish reference consistency, not source authenticity or claim truth.",
                 "Proposals are pattern-count heuristics, not calibrated learning or scientific conclusions.",
