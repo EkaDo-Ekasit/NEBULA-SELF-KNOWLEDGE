@@ -2331,6 +2331,15 @@ class MINTRAAgent:
         """
         return analyze_intuition_signals(observations)
 
+    @staticmethod
+    def analyze_repository_review_intuition(workflow: dict) -> dict:
+        """Connect a repository-review workflow to the existing intuition circuit.
+
+        This adapter consumes caller-supplied workflow output only. It performs
+        no repository access, source verification, persistence, learning, or action.
+        """
+        return analyze_repository_review_intuition(workflow)
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
