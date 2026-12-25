@@ -65,6 +65,23 @@ class SqliteExecutionLedger:
     def initialize(self):
         with self._connection() as db:
             db.execute("""
+                CREATE TABLE IF NOT EXISTS mintra_execution_reconciliation_events (
+                    event_id TEXT PRIMARY KEY,
+                    action_id TEXT NOT NULL,
+                    operator_id TEXT NOT NULL,
+                    disposition TEXT NOT NULL CHECK(disposition IN
+                        ('REMOTE_EFFECT_CONFIRMED','NO_REMOTE_EFFECT_CONFIRMED','UNRESOLVED')),
+                    evidence_reference_sha256 TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_reconciliation_no_update
+                BEFORE UPDATE ON mintra_execution_reconciliation_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA reconciliation ledger is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_reconciliation_no_delete
+                BEFORE DELETE ON mintra_execution_reconciliation_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA reconciliation ledger is append-only'); END""")
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS mintra_execution_ledger_events (
                     event_id TEXT PRIMARY KEY,
                     event_type TEXT NOT NULL CHECK(event_type IN
@@ -192,3 +209,83 @@ class SqliteExecutionLedger:
                 WHERE action_id=? ORDER BY rowid
             """, (action_id,)).fetchall()
         return [dict(row) for row in rows]
+
+
+    def record_reconciliation(self, *, action_id, operator_id, disposition,
+                              evidence_reference_sha256, recorded_at):
+        """Append an operator-supplied reconciliation record; never authorizes retry.
+
+        The evidence reference is represented only by its SHA-256 digest. A
+        disposition is an operator declaration, not independent verification.
+        """
+        self._timestamp(recorded_at)
+        for name, value in (("action_id", action_id), ("operator_id", operator_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(name + " must be non-empty")
+        allowed = {"REMOTE_EFFECT_CONFIRMED", "NO_REMOTE_EFFECT_CONFIRMED", "UNRESOLVED"}
+        if disposition not in allowed:
+            raise ValueError("unsupported reconciliation disposition")
+        self._validate_digest("evidence_reference_sha256", evidence_reference_sha256)
+        payload = {
+            "action_id": action_id, "operator_id": operator_id,
+            "disposition": disposition,
+            "evidence_reference_sha256": evidence_reference_sha256,
+            "recorded_at": recorded_at,
+        }
+        event_id = self._digest(payload)
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            reservation = db.execute("""
+                SELECT 1 FROM mintra_execution_ledger_events
+                WHERE event_type='RESERVATION' AND action_id=?
+            """, (action_id,)).fetchone()
+            if reservation is None:
+                raise ValueError("reconciliation has no matching reservation")
+            outcome = db.execute("""
+                SELECT 1 FROM mintra_execution_ledger_events
+                WHERE event_type='EXECUTION_OUTCOME' AND action_id=?
+            """, (action_id,)).fetchone()
+            if outcome is not None:
+                raise ValueError("execution already has a recorded outcome")
+            db.execute("""
+                INSERT INTO mintra_execution_reconciliation_events
+                (event_id,action_id,operator_id,disposition,
+                 evidence_reference_sha256,recorded_at)
+                VALUES (?,?,?,?,?,?)
+            """, (event_id, action_id, operator_id, disposition,
+                  evidence_reference_sha256, recorded_at))
+            db.commit()
+        return {"persisted": True, "event_id": event_id,
+                "disposition": disposition, "retry_authorized": False}
+
+    def list_pending_reconciliation(self):
+        """List reservations without outcomes and without a confirmed disposition.
+
+        This is a read-only review queue. It does not contact a target service,
+        infer whether an effect occurred, or authorize execution/retry.
+        """
+        with self._connection() as db:
+            rows = db.execute("""
+                SELECT r.*,
+                    (SELECT disposition
+                     FROM mintra_execution_reconciliation_events x
+                     WHERE x.action_id=r.action_id
+                     ORDER BY rowid DESC LIMIT 1) AS latest_disposition,
+                    (SELECT event_id
+                     FROM mintra_execution_reconciliation_events x
+                     WHERE x.action_id=r.action_id
+                     ORDER BY rowid DESC LIMIT 1) AS latest_reconciliation_event_id
+                FROM mintra_execution_ledger_events r
+                WHERE r.event_type='RESERVATION'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM mintra_execution_ledger_events o
+                    WHERE o.event_type='EXECUTION_OUTCOME'
+                      AND o.action_id=r.action_id
+                  )
+                ORDER BY r.rowid
+            """).fetchall()
+        confirmed = {"REMOTE_EFFECT_CONFIRMED", "NO_REMOTE_EFFECT_CONFIRMED"}
+        return [
+            dict(row) for row in rows
+            if row["latest_disposition"] not in confirmed
+        ]
