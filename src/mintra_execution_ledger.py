@@ -111,6 +111,26 @@ class SqliteExecutionLedger:
             db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_ledger_no_delete
                 BEFORE DELETE ON mintra_execution_ledger_events
                 BEGIN SELECT RAISE(ABORT,'MINTRA execution ledger is append-only'); END""")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mintra_recovery_proposal_events (
+                    event_id TEXT PRIMARY KEY,
+                    proposal_id TEXT NOT NULL UNIQUE,
+                    action_id TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    operator_id TEXT NOT NULL,
+                    evidence_content_sha256 TEXT NOT NULL,
+                    evidence_source_uri TEXT NOT NULL,
+                    target_state TEXT NOT NULL CHECK(target_state='NO_REMOTE_EFFECT_OBSERVED'),
+                    evidence_observed_at TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_recovery_proposal_no_update
+                BEFORE UPDATE ON mintra_recovery_proposal_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA recovery proposal ledger is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_recovery_proposal_no_delete
+                BEFORE DELETE ON mintra_recovery_proposal_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA recovery proposal ledger is append-only'); END""")
 
     def reserve(self, *, action_id, adapter_id, idempotency_key_sha256,
                 request_sha256, recorded_at):
@@ -289,3 +309,83 @@ class SqliteExecutionLedger:
             dict(row) for row in rows
             if row["latest_disposition"] not in confirmed
         ]
+
+
+    def record_recovery_proposal(self, *, action_id, request_sha256, operator_id,
+                                 evidence_content_sha256, evidence_source_uri,
+                                 target_state, evidence_observed_at, recorded_at):
+        """Persist a non-executable recovery proposal after evidence checks.
+
+        The source content is not stored. Its digest identifies the exact bytes
+        supplied to MINTRA; it does not establish source authenticity or truth.
+        """
+        self._timestamp(evidence_observed_at)
+        self._timestamp(recorded_at)
+        for name, value in (("action_id", action_id), ("operator_id", operator_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(name + " must be non-empty")
+        self._validate_digest("request_sha256", request_sha256)
+        self._validate_digest("evidence_content_sha256", evidence_content_sha256)
+        if (not isinstance(evidence_source_uri, str) or len(evidence_source_uri) > 2048
+                or not evidence_source_uri.startswith(("https://", "http://"))):
+            raise ValueError("evidence_source_uri must be an HTTP(S) source URI")
+        if target_state != "NO_REMOTE_EFFECT_OBSERVED":
+            raise ValueError("recovery proposal requires NO_REMOTE_EFFECT_OBSERVED")
+        payload = {
+            "action_id": action_id, "request_sha256": request_sha256,
+            "operator_id": operator_id,
+            "evidence_content_sha256": evidence_content_sha256,
+            "evidence_source_uri": evidence_source_uri,
+            "target_state": target_state,
+            "evidence_observed_at": evidence_observed_at,
+            "recorded_at": recorded_at,
+        }
+        event_id = self._digest(payload)
+        proposal_id = self._digest({"kind": "MINTRA_RECOVERY_PROPOSAL", **payload})
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            reservation = db.execute("""
+                SELECT 1 FROM mintra_execution_ledger_events
+                WHERE event_type='RESERVATION' AND action_id=? AND request_sha256=?
+            """, (action_id, request_sha256)).fetchone()
+            if reservation is None:
+                raise ValueError("recovery proposal has no matching action/request reservation")
+            outcome = db.execute("""
+                SELECT 1 FROM mintra_execution_ledger_events
+                WHERE event_type='EXECUTION_OUTCOME' AND action_id=?
+            """, (action_id,)).fetchone()
+            if outcome is not None:
+                raise ValueError("execution already has a recorded outcome")
+            latest = db.execute("""
+                SELECT disposition FROM mintra_execution_reconciliation_events
+                WHERE action_id=? ORDER BY rowid DESC LIMIT 1
+            """, (action_id,)).fetchone()
+            if latest is None or latest["disposition"] != "NO_REMOTE_EFFECT_CONFIRMED":
+                raise ValueError("latest reconciliation must declare NO_REMOTE_EFFECT_CONFIRMED")
+            db.execute("""
+                INSERT OR IGNORE INTO mintra_recovery_proposal_events
+                (event_id,proposal_id,action_id,request_sha256,operator_id,
+                 evidence_content_sha256,evidence_source_uri,target_state,
+                 evidence_observed_at,recorded_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+            """, (event_id, proposal_id, action_id, request_sha256, operator_id,
+                  evidence_content_sha256, evidence_source_uri, target_state,
+                  evidence_observed_at, recorded_at))
+            db.commit()
+        return {"persisted": True, "event_id": event_id, "proposal_id": proposal_id,
+                "proposal_status": "PROPOSED", "owner_approval_required": True,
+                "retry_authorized": False, "execution_enabled": False}
+
+    def list_recovery_proposals(self, action_id=None):
+        """Return persisted proposals without granting approval or execution."""
+        with self._connection() as db:
+            if action_id is None:
+                rows = db.execute("""
+                    SELECT * FROM mintra_recovery_proposal_events ORDER BY rowid
+                """).fetchall()
+            else:
+                rows = db.execute("""
+                    SELECT * FROM mintra_recovery_proposal_events
+                    WHERE action_id=? ORDER BY rowid
+                """, (action_id,)).fetchall()
+        return [dict(row) for row in rows]

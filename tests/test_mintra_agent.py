@@ -1293,3 +1293,50 @@ class MintraExecutionReconciliationReviewTests(unittest.TestCase):
     def test_review_rejects_invalid_ledger_contract(self):
         with self.assertRaises(ValueError):
             MINTRAAgent.review_pending_execution_reconciliation(object())
+
+
+class MintraRecoveryProposalTests(unittest.TestCase):
+    def test_builds_hashed_proposal_without_authorizing_execution(self):
+        import hashlib
+        import os
+        import tempfile
+        from src.mintra_execution_ledger import SqliteExecutionLedger
+
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SqliteExecutionLedger(os.path.join(directory, "ledger.sqlite3"))
+            ledger.reserve(
+                action_id="agent-recovery-1", adapter_id="github",
+                idempotency_key_sha256=None, request_sha256="a" * 64,
+                recorded_at="2026-12-25T04:00:00+00:00")
+            ledger.record_reconciliation(
+                action_id="agent-recovery-1", operator_id="operator-1",
+                disposition="NO_REMOTE_EFFECT_CONFIRMED",
+                evidence_reference_sha256="b" * 64,
+                recorded_at="2026-12-25T04:01:00+00:00")
+            evidence = b"synthetic test evidence bytes"
+            proposal = MINTRAAgent.build_recovery_proposal(
+                ledger, action_id="agent-recovery-1", request_sha256="a" * 64,
+                evidence_content=evidence,
+                evidence_source_uri="https://evidence.example/record/1",
+                target_state="NO_REMOTE_EFFECT_OBSERVED",
+                evidence_observed_at="2026-12-25T04:02:00+00:00",
+                operator_id="operator-1",
+                recorded_at="2026-12-25T04:03:00+00:00")
+            self.assertEqual(proposal["evidence_content_sha256"],
+                             hashlib.sha256(evidence).hexdigest())
+            self.assertTrue(proposal["owner_approval_required"])
+            self.assertFalse(proposal["retry_authorized"])
+            self.assertFalse(proposal["execution_enabled"])
+            self.assertFalse(proposal["source_authenticity_verified"])
+            self.assertEqual(proposal["proposal_status"], "PROPOSED")
+
+    def test_rejects_unknown_or_remote_effect_target_state(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent.build_recovery_proposal(
+                object(), action_id="x", request_sha256="a" * 64,
+                evidence_content="fixture",
+                evidence_source_uri="https://evidence.example/record/2",
+                target_state="STATE_UNKNOWN",
+                evidence_observed_at="2026-12-25T04:02:00+00:00",
+                operator_id="operator-1",
+                recorded_at="2026-12-25T04:03:00+00:00")

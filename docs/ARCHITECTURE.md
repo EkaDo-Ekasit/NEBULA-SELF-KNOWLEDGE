@@ -244,3 +244,15 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Reconciliation records have UPDATE/DELETE triggers. They require a matching reservation and are rejected after an execution outcome exists.
 - A disposition is an operator-supplied declaration, not independent verification. It does not prove remote state, authorize retry, inspect a target service, or trigger an external action.
 - Any recovery remains a separate action-specific decision requiring target-service evidence and owner approval. No automatic retry, merge, or deployment is implemented.
+
+
+## MINTRA evidence-bound recovery proposal
+
+- `MINTRAAgent.build_recovery_proposal()` hashes the exact evidence bytes supplied by the caller and passes only the digest and source reference to the durable ledger; raw evidence content is not retained.
+- Proposal persistence requires an exact action ID + request SHA-256 reservation, no recorded execution outcome, and the latest operator reconciliation disposition `NO_REMOTE_EFFECT_CONFIRMED`.
+- The target-state assessment must be `NO_REMOTE_EFFECT_OBSERVED`; unknown or observed remote effects cannot produce a recovery proposal.
+- Proposals are stored in a separate SQLite table with UPDATE/DELETE triggers and are append-only.
+- Each proposal is `PROPOSED`, requires separate owner approval bound to the exact request digest, and always reports `retry_authorized=false` and `execution_enabled=false`.
+- The evidence source URI is a supplied reference and is not fetched or authenticated. A SHA-256 digest identifies the supplied bytes; it does not prove authorship, completeness, authenticity, or truth.
+- `NO_REMOTE_EFFECT_CONFIRMED` and `NO_REMOTE_EFFECT_OBSERVED` remain operator declarations/assessments, not independent provider verification.
+- No retry, adapter dispatch, source retrieval, approval execution, merge, or deployment is implemented by this workflow.
