@@ -38,7 +38,7 @@ class FakeVision:
 
 class FakeImageEditor:
     def edit_image(self, *, image_bytes, content_type, instruction, output_type):
-        return b"\\x89PNG\\r\\n\\x1a\\n" + b"edited", "image/png"
+        return b"\x89PNG\r\n\x1a\n" + b"edited", "image/png"
 
 
 class FakeClock:
@@ -291,7 +291,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertIn("IMAGE_EDITING", report.connected_circuits)
         self.assertTrue(report.image_editing_circuit_connected)
         result = hub.edit_image(
-            b"\\xff\\xd8\\xff" + b"source",
+            b"\xff\xd8\xff" + b"source",
             content_type="image/jpeg",
             instruction="Remove background",
             consent_to_edit=True,
