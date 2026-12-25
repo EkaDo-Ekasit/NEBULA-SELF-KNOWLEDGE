@@ -971,7 +971,8 @@ class MintraAgentTests(unittest.TestCase):
         self.assertTrue(result["external_action_executed"])
         self.assertEqual(len(adapter.calls), 1)
         self.assertTrue(result["action_audit_trail"]["verification"]["valid"])
-        self.assertEqual(result["action_audit_trail"]["appended_count"], 2)
+        self.assertEqual(len(result["action_audit_trail"]["entries"]), 2)
+        self.assertEqual(result["action_audit_trail"]["appended_count"], 1)
 
     def test_execution_gateway_does_not_dispatch_without_exact_protected_action_approval(self):
         request = {
