@@ -198,3 +198,10 @@ The trail is returned in memory only; no file or GitHub snapshot is written. Has
 The existing MINTRA agent can build a deterministic traceability report from an evidence consensus report and an optional verified evidence review trail. It links each claim to its observations, catalog evidence identifiers, and matching review entries. Unknown evidence references and review records without a claim reference remain visible.
 
 Traceability status describes the completeness of identifier paths only. A review entry is not independently authenticated, a source URI is not proof of authenticity, and the report does not decide whether evidence logically supports a proposition. The operation is in-memory and read-only; it does not fetch sources, persist snapshots, invoke a provider, or perform external actions.
+
+
+### MINTRA Evidence Gap Analysis
+
+`MINTRAAgent.build_evidence_gap_analysis()` consumes the existing claim traceability report and identifies observable reference-path gaps: claims with no evidence path, unknown evidence IDs, catalog records without source URIs, and evidence without review records. Operators may optionally supply `required_evidence_ids_by_claim`; those requirements are labeled as operator-supplied and are never inferred by MINTRA.
+
+Gap records are not truth judgments, evidence-quality scores, or assertions that a particular source is scientifically or legally required. The analysis is deterministic, in-memory, and read-only. It does not fetch URLs, invoke a provider, persist data, or execute external actions.
