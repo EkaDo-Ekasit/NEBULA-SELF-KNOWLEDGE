@@ -1256,6 +1256,139 @@ class MINTRAAgent:
             ],
         }
 
+
+    @staticmethod
+    def evaluate_external_action_authority(
+        action_request: dict,
+        authority_policy: dict | None = None,
+        adapter_capability: dict | None = None,
+        action_approval: dict | None = None,
+    ) -> dict:
+        """Evaluate whether a requested external action is eligible to proceed.
+
+        This is a policy decision only. It never invokes an adapter or executes
+        the requested action. Broad system scopes do not bypass action-specific
+        approval for high-impact or irreversible operations.
+        """
+        if not isinstance(action_request, dict):
+            raise ValueError("action_request must be an object")
+        required = ("action_id", "scope", "action_type", "impact", "reversible", "operation")
+        for key in required:
+            if key not in action_request:
+                raise ValueError(f"action_request requires {key}")
+        for key in ("action_id", "scope", "action_type", "impact", "operation"):
+            value = action_request[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{key} must be a non-empty string")
+        if not isinstance(action_request["reversible"], bool):
+            raise ValueError("reversible must be a boolean")
+
+        action_types = {
+            "READ", "REVERSIBLE_WRITE", "EXTERNAL_COMMUNICATION",
+            "FINANCIAL_TRANSACTION", "IRREVERSIBLE_DELETE", "DEPLOYMENT",
+            "SECURITY_PERMISSION_CHANGE",
+        }
+        impacts = {"LOW", "MEDIUM", "HIGH", "CRITICAL"}
+        action_type = action_request["action_type"]
+        impact = action_request["impact"]
+        decision = (
+            "DENY_UNKNOWN_ACTION_TYPE" if action_type not in action_types
+            else "DENY_UNKNOWN_IMPACT_CLASS" if impact not in impacts
+            else None
+        )
+
+        canonical_request = json.dumps(
+            action_request, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        request_sha256 = hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()
+        policy = authority_policy if isinstance(authority_policy, dict) else {}
+        adapter = adapter_capability if isinstance(adapter_capability, dict) else {}
+        scopes = policy.get("authorized_scopes", [])
+        allowed_types = policy.get("allowed_action_types", [])
+        if not isinstance(scopes, list) or any(not isinstance(x, str) for x in scopes):
+            raise ValueError("authority_policy.authorized_scopes must be a list of strings")
+        if not isinstance(allowed_types, list) or any(not isinstance(x, str) for x in allowed_types):
+            raise ValueError("authority_policy.allowed_action_types must be a list of strings")
+
+        if decision is None:
+            if policy.get("grant_status") != "ACTIVE" or policy.get("owner_authorized") is not True:
+                decision = "DENY_NO_ACTIVE_OWNER_AUTHORITY"
+            elif action_request["scope"] not in scopes and "*" not in scopes:
+                decision = "DENY_SCOPE_NOT_AUTHORIZED"
+            elif action_type not in allowed_types and "*" not in allowed_types:
+                decision = "DENY_ACTION_TYPE_NOT_AUTHORIZED"
+            elif adapter.get("connected") is not True:
+                decision = "BLOCK_ADAPTER_NOT_CONNECTED"
+            elif adapter.get("permission_verified") is not True:
+                decision = "BLOCK_ADAPTER_PERMISSION_NOT_VERIFIED"
+            else:
+                supported = adapter.get("supported_action_types", [])
+                if not isinstance(supported, list) or any(not isinstance(x, str) for x in supported):
+                    raise ValueError("adapter_capability.supported_action_types must be a list of strings")
+                if action_type not in supported and "*" not in supported:
+                    decision = "BLOCK_ACTION_NOT_SUPPORTED_BY_ADAPTER"
+                elif action_type != "READ" and not (
+                    isinstance(action_request.get("idempotency_key"), str)
+                    and action_request["idempotency_key"].strip()
+                ):
+                    decision = "BLOCK_WRITE_REQUIRES_IDEMPOTENCY_KEY"
+
+        protected_types = {
+            "EXTERNAL_COMMUNICATION", "FINANCIAL_TRANSACTION",
+            "IRREVERSIBLE_DELETE", "DEPLOYMENT", "SECURITY_PERMISSION_CHANGE",
+        }
+        requires_specific_approval = (
+            action_type in protected_types
+            or impact in {"HIGH", "CRITICAL"}
+            or action_request["reversible"] is False
+        )
+        if decision is None and requires_specific_approval:
+            approved = (
+                isinstance(action_approval, dict)
+                and action_approval.get("approved") is True
+                and action_approval.get("action_id") == action_request["action_id"]
+                and action_approval.get("request_sha256") == request_sha256
+                and isinstance(action_approval.get("approval_reference"), str)
+                and bool(action_approval["approval_reference"].strip())
+            )
+            decision = (
+                "ALLOW_AFTER_ACTION_SPECIFIC_APPROVAL"
+                if approved else "REQUIRE_ACTION_SPECIFIC_OWNER_APPROVAL"
+            )
+        elif decision is None:
+            decision = "ALLOW_AUTONOMOUS_EXECUTION"
+
+        decision_record = {
+            "schema": "nebula.mintra_action_authority_decision/1",
+            "action_id": action_request["action_id"],
+            "request_sha256": request_sha256,
+            "scope": action_request["scope"],
+            "action_type": action_type,
+            "impact": impact,
+            "decision": decision,
+            "requires_action_specific_approval": requires_specific_approval,
+            "policy_grant_id": policy.get("grant_id"),
+            "adapter_id": adapter.get("adapter_id"),
+            "execution_performed": False,
+            "external_action_executed": False,
+            "audit_persistence_performed": False,
+            "limitations": [
+                "This method evaluates policy only; it does not call an adapter or execute an action.",
+                "Adapter connection and permission fields are declarations supplied by the integration and are not independently audited here.",
+                "A broad owner grant does not bypass action-specific approval for protected or irreversible actions.",
+                "The request digest identifies canonical request data; it is not an authenticity proof or a durable audit anchor.",
+            ],
+        }
+        canonical_decision = json.dumps(
+            decision_record, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        decision_record["decision_id"] = hashlib.sha256(
+            canonical_decision.encode("utf-8")
+        ).hexdigest()
+        return decision_record
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (
