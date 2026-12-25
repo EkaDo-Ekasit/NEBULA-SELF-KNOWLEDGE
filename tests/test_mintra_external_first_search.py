@@ -107,7 +107,7 @@ class MintraExternalFirstSearchCircuitTests(unittest.TestCase):
         )
         self.assertEqual(events, ["EXTERNAL", "INTERNAL"])
         self.assertEqual(result.external_status, "FAILED")
-        self.assertIn("TimeoutError", result.limitations[0] if False else str(result.limitations))
+        self.assertEqual(result.external_error_type, "TimeoutError")
         self.assertEqual(result.internal_results[0]["source_id"], "kb-001")
 
     def test_requires_external_and_internal_authorization(self):
@@ -117,19 +117,20 @@ class MintraExternalFirstSearchCircuitTests(unittest.TestCase):
             self.search(internal_search_enabled=False)
         self.assertEqual(self.events, [])
 
-    def test_rejects_non_https_external_urls(self):
+    def test_invalid_external_url_is_rejected_and_internal_search_runs_second(self):
         bad = dict(external_hit(), url="http://example.org/source")
         events = []
         circuit = MintraExternalFirstSearchCircuit(
             MINTRAAgent(self.provider), FakeExternal(events, [bad]),
             FakeInternal(events, [internal_hit()]),
         )
-        with self.assertRaises(ValueError):
-            circuit.search(
-                "query", searched_at="2026-12-25T01:00:00+07:00",
-                external_search_enabled=True, external_search_authorized=True,
-                internal_search_enabled=True, internal_search_authorized=True,
-            )
+        result = circuit.search(
+            "query", searched_at="2026-12-25T01:00:00+07:00",
+            external_search_enabled=True, external_search_authorized=True,
+            internal_search_enabled=True, internal_search_authorized=True,
+        )
+        self.assertEqual(result.external_status, "FAILED")
+        self.assertEqual(result.external_error_type, "ValueError")
         self.assertEqual(events, ["EXTERNAL", "INTERNAL"])
 
     def test_rejects_missing_timezone_and_invalid_limits(self):
@@ -139,7 +140,7 @@ class MintraExternalFirstSearchCircuitTests(unittest.TestCase):
             self.search(limit=0)
         self.assertEqual(self.events, [])
 
-    def test_rejects_duplicate_source_references(self):
+    def test_duplicate_external_references_are_rejected_without_partial_hits(self):
         duplicate = [external_hit(), external_hit()]
         events = []
         circuit = MintraExternalFirstSearchCircuit(
