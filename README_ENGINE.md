@@ -230,3 +230,12 @@ The existing MINTRA agent now composes three boundaries in evaluate_registered_a
 The action audit chain records both allowed and blocked/pending decisions, preserving the request digest, adapter ID, decision record, timestamp, sequence, and previous-entry hash. It is separate from the Evidence Review Trail because action authorization is not an evidence review. The trail is returned in memory and must be persisted by a separately authorized storage integration.
 
 This is a policy-and-audit circuit only. It does not call adapters, send messages, modify remote data, or execute actions. Adapter declarations are not independently authenticated; a real executor, live permission audit, and durable append-only audit storage remain separate integrations.
+
+
+### MINTRA injected execution gateway
+
+`MINTRAAgent.execute_registered_action()` connects the existing authority evaluator and action audit chain to an injected runtime adapter. The host must supply both an explicit registry record and an adapter instance implementing `inspect()` and `execute()`. Inspection must be read-only and report the adapter's own identity, connection state, permission state, and supported action types. The gateway intersects live capabilities with the configured allowlist before policy evaluation.
+
+Only `ALLOW_AUTONOMOUS_EXECUTION` or `ALLOW_AFTER_ACTION_SPECIFIC_APPROVAL` reaches the adapter. Protected actions remain blocked until approval is bound to the exact request digest. The gateway calls the adapter once, never retries automatically, and records a second audit event containing only a result digest and bounded status metadata. Raw adapter output is not written into the audit chain.
+
+No concrete provider adapter, credential, token, or service connection is bundled. A host integration must implement the protocol using its own authorized connector. Adapter exceptions and reported failures can follow partial remote side effects; reconcile the target service before retrying. The audit chain remains in memory and requires a separately authorized durable store.
