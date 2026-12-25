@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Protocol, Sequence
 from src.mintra_genome_scale import human_genome_scale_manifest
 from src.mintra_fasta import parse_fasta_chunks
-from src.mintra_intuition import analyze_intuition_signals
+from src.mintra_intuition import analyze_intuition_signals, analyze_repository_review_intuition
 
 
 MINTRA_IDENTITY = {
