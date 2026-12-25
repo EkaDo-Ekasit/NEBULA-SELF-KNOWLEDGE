@@ -147,8 +147,6 @@ class SqliteExecutionLedger:
                     recorded_at TEXT NOT NULL
                 )
             """)
-            db.execute("""CREATE INDEX IF NOT EXISTS mintra_owner_decision_by_proposal
-                ON mintra_recovery_owner_decision_events(proposal_id, rowid)""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_owner_decision_no_update
                 BEFORE UPDATE ON mintra_recovery_owner_decision_events
                 BEGIN SELECT RAISE(ABORT,'MINTRA owner decision ledger is append-only'); END""")
