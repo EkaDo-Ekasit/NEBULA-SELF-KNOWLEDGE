@@ -221,3 +221,12 @@ The existing MINTRAAgent.evaluate_external_action_authority() evaluates a struct
 The evaluator checks active owner authority, scope, action type, adapter connection and declared permissions, adapter-supported action types, and an idempotency key for writes. External communication, financial transactions, irreversible deletion, deployment, security-permission changes, high/critical impact, and non-reversible actions require approval bound to the exact canonical request digest. A broad grant cannot bypass this gate.
 
 The method returns a deterministic decision record only. Even ALLOW_AUTONOMOUS_EXECUTION means eligible for a separately implemented executor; it does not execute the action, connect a service, persist an audit log, or prove the adapter's permission declaration. No credentials or service tokens are stored in this module.
+
+
+### MINTRA adapter-authority-audit circuit
+
+The existing MINTRA agent now composes three boundaries in evaluate_registered_action(): an explicit caller-supplied adapter registry, the existing external-action authority evaluator, and a separate append-only-style action audit hash chain. Registry entries require an adapter_id, CONNECTED status, enabled=true, permission_verified=true, and supported_action_types for an action to pass the adapter gate.
+
+The action audit chain records both allowed and blocked/pending decisions, preserving the request digest, adapter ID, decision record, timestamp, sequence, and previous-entry hash. It is separate from the Evidence Review Trail because action authorization is not an evidence review. The trail is returned in memory and must be persisted by a separately authorized storage integration.
+
+This is a policy-and-audit circuit only. It does not call adapters, send messages, modify remote data, or execute actions. Adapter declarations are not independently authenticated; a real executor, live permission audit, and durable append-only audit storage remain separate integrations.
