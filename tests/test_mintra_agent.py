@@ -25,6 +25,30 @@ class FakeProvider:
         return self.answer
 
 
+
+class FakeActionAdapter:
+    def __init__(self, adapter_id="github", result=None, inspection=None, error=None):
+        self.adapter_id = adapter_id
+        self.result = result or {"status": "success", "remote_id": "fixture-001"}
+        self.inspection = inspection or {
+            "adapter_id": adapter_id,
+            "connected": True,
+            "permission_verified": True,
+            "supported_action_types": ["READ", "REVERSIBLE_WRITE"],
+        }
+        self.error = error
+        self.calls = []
+
+    def inspect(self):
+        return dict(self.inspection)
+
+    def execute(self, *, action_request):
+        self.calls.append(dict(action_request))
+        if self.error:
+            raise self.error
+        return dict(self.result)
+
+
 class MintraAgentTests(unittest.TestCase):
     def test_identity_declares_equal_gp_partnership(self):
         self.assertEqual(MINTRA_IDENTITY["name"], "MINTRA")
@@ -920,6 +944,142 @@ class MintraAgentTests(unittest.TestCase):
                     {"adapter_id": "github"}, {"adapter_id": "github"}
                 ], recorded_at="2026-12-25T00:00:00+00:00"
             )
+
+
+    def test_execution_gateway_dispatches_only_after_authority_and_live_adapter_checks(self):
+        request = {
+            "action_id": "gateway-001", "adapter_id": "github",
+            "scope": "github", "action_type": "REVERSIBLE_WRITE",
+            "impact": "LOW", "reversible": True, "operation": "create_branch",
+            "idempotency_key": "gateway-idem-001",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "github", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True,
+            "supported_action_types": ["REVERSIBLE_WRITE"],
+        }]
+        adapter = FakeActionAdapter()
+        result = MINTRAAgent.execute_registered_action(
+            request, policy, registry, {"github": adapter},
+            recorded_at="2026-12-25T00:00:00+00:00",
+        )
+        self.assertEqual(result["execution_status"], "SUCCEEDED")
+        self.assertTrue(result["external_action_executed"])
+        self.assertEqual(len(adapter.calls), 1)
+        self.assertTrue(result["action_audit_trail"]["verification"]["valid"])
+        self.assertEqual(result["action_audit_trail"]["appended_count"], 2)
+
+    def test_execution_gateway_does_not_dispatch_without_exact_protected_action_approval(self):
+        request = {
+            "action_id": "gateway-fin-001", "adapter_id": "payments",
+            "scope": "finance", "action_type": "FINANCIAL_TRANSACTION",
+            "impact": "CRITICAL", "reversible": False,
+            "operation": "submit_payment", "idempotency_key": "pay-001",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "payments", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True,
+            "supported_action_types": ["FINANCIAL_TRANSACTION"],
+        }]
+        adapter = FakeActionAdapter(
+            adapter_id="payments",
+            inspection={
+                "adapter_id": "payments", "connected": True,
+                "permission_verified": True,
+                "supported_action_types": ["FINANCIAL_TRANSACTION"],
+            },
+        )
+        result = MINTRAAgent.execute_registered_action(
+            request, policy, registry, {"payments": adapter},
+            recorded_at="2026-12-25T00:00:00+00:00",
+        )
+        self.assertEqual(
+            result["authority_decision"]["decision"],
+            "REQUIRE_ACTION_SPECIFIC_OWNER_APPROVAL",
+        )
+        self.assertEqual(adapter.calls, [])
+        self.assertFalse(result["external_action_executed"])
+
+    def test_execution_gateway_blocks_uninjected_or_unverified_adapter(self):
+        request = {
+            "action_id": "gateway-002", "adapter_id": "mail",
+            "scope": "mail", "action_type": "READ", "impact": "LOW",
+            "reversible": True, "operation": "list_messages",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "mail", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True, "supported_action_types": ["READ"],
+        }]
+        result = MINTRAAgent.execute_registered_action(
+            request, policy, registry, {},
+            recorded_at="2026-12-25T00:00:00+00:00",
+        )
+        self.assertEqual(result["execution_status"], "BLOCKED_ADAPTER_INSPECTION")
+        self.assertEqual(result["authority_decision"]["decision"], "BLOCK_ADAPTER_NOT_CONNECTED")
+
+    def test_execution_gateway_records_adapter_exception_as_unknown_outcome(self):
+        request = {
+            "action_id": "gateway-003", "adapter_id": "github",
+            "scope": "github", "action_type": "REVERSIBLE_WRITE",
+            "impact": "LOW", "reversible": True, "operation": "create_branch",
+            "idempotency_key": "gateway-idem-003",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "github", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True, "supported_action_types": ["REVERSIBLE_WRITE"],
+        }]
+        adapter = FakeActionAdapter(error=TimeoutError("fixture timeout"))
+        result = MINTRAAgent.execute_registered_action(
+            request, policy, registry, {"github": adapter},
+            recorded_at="2026-12-25T00:00:00+00:00",
+        )
+        self.assertEqual(result["execution_status"], "OUTCOME_UNKNOWN_ADAPTER_EXCEPTION")
+        self.assertTrue(result["execution_attempted"])
+        self.assertFalse(result["external_action_executed"])
+        self.assertEqual(result["adapter_error"], "TimeoutError")
+        self.assertTrue(result["action_audit_trail"]["verification"]["valid"])
+        self.assertEqual(len(adapter.calls), 1)
+
+    def test_execution_gateway_rejects_live_adapter_identity_mismatch(self):
+        request = {
+            "action_id": "gateway-004", "adapter_id": "github",
+            "scope": "github", "action_type": "READ", "impact": "LOW",
+            "reversible": True, "operation": "read_repo",
+        }
+        policy = {
+            "grant_status": "ACTIVE", "owner_authorized": True,
+            "authorized_scopes": ["*"], "allowed_action_types": ["*"],
+        }
+        registry = [{
+            "adapter_id": "github", "status": "CONNECTED", "enabled": True,
+            "permission_verified": True, "supported_action_types": ["READ"],
+        }]
+        adapter = FakeActionAdapter(inspection={
+            "adapter_id": "not-github", "connected": True,
+            "permission_verified": True, "supported_action_types": ["READ"],
+        })
+        result = MINTRAAgent.execute_registered_action(
+            request, policy, registry, {"github": adapter},
+            recorded_at="2026-12-25T00:00:00+00:00",
+        )
+        self.assertEqual(adapter.calls, [])
+        self.assertEqual(result["execution_status"], "BLOCKED_ADAPTER_INSPECTION")
 
 if __name__ == "__main__":
     unittest.main()
