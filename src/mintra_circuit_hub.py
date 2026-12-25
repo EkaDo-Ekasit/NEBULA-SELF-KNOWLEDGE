@@ -20,6 +20,7 @@ from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 from src.mintra_currency_knowledge import MintraCurrencyKnowledge
 from src.mintra_programming_language_knowledge import MintraProgrammingLanguageKnowledge
 from src.mintra_lsrw_knowledge import MintraLSRWKnowledge
+from src.mintra_boredom_circuit import MintraBoredomCircuit
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class MintraCircuitHubResult:
     currency_knowledge_connected: bool
     programming_language_knowledge_connected: bool
     lsrw_knowledge_connected: bool
+    boredom_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -62,6 +64,7 @@ class MintraCircuitHub:
         currency: MintraCurrencyKnowledge | None = None,
         programming_languages: MintraProgrammingLanguageKnowledge | None = None,
         lsrw: MintraLSRWKnowledge | None = None,
+        boredom: MintraBoredomCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -76,6 +79,7 @@ class MintraCircuitHub:
             "CURRENCY": (currency, MintraCurrencyKnowledge),
             "PROGRAMMING_LANGUAGES": (programming_languages, MintraProgrammingLanguageKnowledge),
             "LSRW": (lsrw, MintraLSRWKnowledge),
+            "BOREDOM": (boredom, MintraBoredomCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -96,6 +100,7 @@ class MintraCircuitHub:
         self.currency_knowledge = currency
         self.programming_language_knowledge = programming_languages
         self.lsrw_knowledge = lsrw
+        self.boredom_circuit = boredom
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -111,6 +116,7 @@ class MintraCircuitHub:
             ("CURRENCY", self.currency_knowledge),
             ("PROGRAMMING_LANGUAGES", self.programming_language_knowledge),
             ("LSRW", self.lsrw_knowledge),
+            ("BOREDOM", self.boredom_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -127,6 +133,7 @@ class MintraCircuitHub:
             currency_knowledge_connected=self.currency_knowledge is not None,
             programming_language_knowledge_connected=self.programming_language_knowledge is not None,
             lsrw_knowledge_connected=self.lsrw_knowledge is not None,
+            boredom_circuit_connected=self.boredom_circuit is not None,
         )
 
     def search(self, query: str, **authorization_and_query_options: Any):
@@ -361,3 +368,14 @@ class MintraCircuitHub:
         return self.lsrw_knowledge.ask(
             question, skill_ids=skill_ids, topic_ids=topic_ids
         )
+
+    def assess_boredom(self, *, repetition: float, novelty: float,
+                       progress: float, engagement: float):
+        """Assess a caller-supplied low-stimulation signal without switching tasks."""
+        if self.boredom_circuit is None:
+            raise RuntimeError("MINTRA boredom circuit is not configured")
+        return self.boredom_circuit.assess(
+            repetition=repetition, novelty=novelty,
+            progress=progress, engagement=engagement,
+        )
+
