@@ -24,6 +24,7 @@ from src.mintra_boredom_circuit import MintraBoredomCircuit
 from src.mintra_background_work import MintraBackgroundWorkCircuit
 from src.mintra_call_recording import MintraCallRecordingCircuit
 from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
+from src.mintra_migration_circuit import MintraMigrationCircuit
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,7 @@ class MintraCircuitHub:
         background_work: MintraBackgroundWorkCircuit | None = None,
         call_recording: MintraCallRecordingCircuit | None = None,
         device_files: MintraDeviceFileAccessCircuit | None = None,
+        migration: MintraMigrationCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -92,6 +94,7 @@ class MintraCircuitHub:
             "BACKGROUND_WORK": (background_work, MintraBackgroundWorkCircuit),
             "CALL_RECORDING": (call_recording, MintraCallRecordingCircuit),
             "DEVICE_FILE_ACCESS": (device_files, MintraDeviceFileAccessCircuit),
+            "MIGRATION": (migration, MintraMigrationCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -116,6 +119,7 @@ class MintraCircuitHub:
         self.background_work_circuit = background_work
         self.call_recording_circuit = call_recording
         self.device_file_access_circuit = device_files
+        self.migration_circuit = migration
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -135,6 +139,7 @@ class MintraCircuitHub:
             ("BACKGROUND_WORK", self.background_work_circuit),
             ("CALL_RECORDING", self.call_recording_circuit),
             ("DEVICE_FILE_ACCESS", self.device_file_access_circuit),
+            ("MIGRATION", self.migration_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -455,6 +460,30 @@ class MintraCircuitHub:
         if self.device_file_access_circuit is None:
             raise RuntimeError("MINTRA device-file-access circuit is not configured")
         return self.device_file_access_circuit.inspect()
+
+    def inspect_migration(self):
+        """Inspect migration policy and registered plans without executing them."""
+        if self.migration_circuit is None:
+            raise RuntimeError("MINTRA migration circuit is not configured")
+        return self.migration_circuit.inspect()
+
+    def register_migration(self, **definition):
+        """Register a deterministic transformation in the existing migration circuit."""
+        if self.migration_circuit is None:
+            raise RuntimeError("MINTRA migration circuit is not configured")
+        return self.migration_circuit.register(**definition)
+
+    def plan_migration(self, **source_and_plan):
+        """Create a non-writing dry-run plan from caller-supplied source records."""
+        if self.migration_circuit is None:
+            raise RuntimeError("MINTRA migration circuit is not configured")
+        return self.migration_circuit.plan(**source_and_plan)
+
+    def execute_migration(self, **approved_plan_and_sink):
+        """Append migrated records only after explicit owner approval."""
+        if self.migration_circuit is None:
+            raise RuntimeError("MINTRA migration circuit is not configured")
+        return self.migration_circuit.execute(**approved_plan_and_sink)
 
     def assess_boredom(self, *, repetition: float, novelty: float,
                        progress: float, engagement: float):
