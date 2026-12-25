@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Protocol, Sequence
 from src.mintra_genome_scale import human_genome_scale_manifest
 from src.mintra_fasta import parse_fasta_chunks
-from src.mintra_intuition import analyze_intuition_signals
+from src.mintra_intuition import analyze_intuition_signals, analyze_repository_review_intuition
 
 
 MINTRA_IDENTITY = {
@@ -2330,6 +2330,15 @@ class MINTRAAgent:
         decision-making. It is stateless and never executes an external action.
         """
         return analyze_intuition_signals(observations)
+
+    @staticmethod
+    def analyze_repository_review_intuition(workflow: dict) -> dict:
+        """Connect a repository-review workflow to the existing intuition circuit.
+
+        This adapter consumes caller-supplied workflow output only. It performs
+        no repository access, source verification, persistence, learning, or action.
+        """
+        return analyze_repository_review_intuition(workflow)
 
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
