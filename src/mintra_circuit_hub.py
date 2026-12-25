@@ -178,6 +178,39 @@ class MintraCircuitHub:
             raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
         return self.cellular_respiration_knowledge.ask(question, topic_ids=topic_ids)
 
+
+    def cellular_respiration_biophysics_topics(self):
+        """List biophysical extensions of the existing respiration knowledge."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.list_biophysics_topics()
+
+    def search_cellular_respiration_biophysics(self, query: str):
+        """Search local biophysical respiration knowledge."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.search_biophysics(query)
+
+    def prepare_cellular_respiration_biophysics_request(self, question: str, *, topic_ids=None):
+        """Prepare a provenance-labelled biophysics request for the shared MINTRAAgent."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.prepare_biophysics_request(
+            question, topic_ids=topic_ids
+        )
+
+    def ask_cellular_respiration_biophysics(self, question: str, *, topic_ids=None):
+        """Route a biophysics question to the existing shared MINTRAAgent."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.ask_biophysics(question, topic_ids=topic_ids)
+
+    def cellular_respiration_biophysical_relations(self):
+        """Return qualified equations and reference coupling stoichiometry."""
+        if self.cellular_respiration_knowledge is None:
+            raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
+        return self.cellular_respiration_knowledge.biophysical_relations()
+
     def cellular_respiration_energy_balance(self):
         """Return qualified ATP bookkeeping for complete aerobic glucose oxidation."""
         if self.cellular_respiration_knowledge is None:

@@ -162,6 +162,123 @@ TOPICS = (
 )
 
 
+
+
+BIOPHYSICS_SOURCES = (
+    {
+        "source_id": "NCBI_MITOCHONDRION_PROTON_GRADIENT",
+        "title": "Molecular Biology of the Cell — The Mitochondrion",
+        "publisher": "NCBI Bookshelf",
+        "url": "https://www.ncbi.nlm.nih.gov/books/NBK26894/",
+        "scope": ["proton_motive_force", "membrane_potential", "delta_pH", "chemiosmosis"],
+        "source_status": KNOWLEDGE_STATUS,
+    },
+    {
+        "source_id": "MITO_BIOENERGETICS_QUANTITATIVE_ATP",
+        "title": "Quantitative analysis of mitochondrial ATP synthesis",
+        "publisher": "PMC",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8434986/",
+        "scope": ["thermodynamics", "proton_motive_force", "ATP_synthesis", "transport_costs"],
+        "source_status": KNOWLEDGE_STATUS,
+    },
+    {
+        "source_id": "MITO_ETC_OXPHOS_REVIEW",
+        "title": "Mitochondrial electron transport chain: oxidative phosphorylation, oxidant production, and methods of measurement",
+        "publisher": "PMC",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7767752/",
+        "scope": ["complex_I", "complex_II", "complex_III", "complex_IV", "proton_leak", "uncoupling"],
+        "source_status": KNOWLEDGE_STATUS,
+    },
+    {
+        "source_id": "ATP_SYNTHASE_ROTARY_REVIEW",
+        "title": "Mitochondrial ATP synthase: architecture, function and pathology",
+        "publisher": "PMC",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3278611/",
+        "scope": ["FoF1_ATP_synthase", "rotary_catalysis", "proton_coupling"],
+        "source_status": KNOWLEDGE_STATUS,
+    },
+)
+
+BIOPHYSICS_TOPICS = (
+    {
+        "topic_id": "CELL_BIOPHYS_01",
+        "title": "Redox thermodynamics and electron-transfer energy",
+        "location": "Respiratory-chain redox centers in the inner mitochondrial membrane",
+        "summary": "Electron transfer between redox couples can release free energy. Under biochemical standard-state conventions, the relation is ΔG = -nFΔE; actual cellular driving force also depends on concentrations and the prevailing redox state.",
+        "inputs": ["electron donor", "electron acceptor", "redox potentials", "temperature", "concentrations"],
+        "outputs": ["redox free-energy change", "directional thermodynamic driving force"],
+        "key_molecules": ["NADH/NAD+", "FADH2/FAD", "ubiquinone/ubiquinol", "cytochrome c", "O2/H2O"],
+        "source_ids": ["MITO_ETC_OXPHOS_REVIEW", "MITO_BIOENERGETICS_QUANTITATIVE_ATP"],
+        "caveats": ["ΔG = -nFΔE uses the actual potential difference for the reaction as written; do not mix standard and actual potentials.", "Thermodynamic favorability does not by itself specify reaction rate or enzyme kinetics."],
+    },
+    {
+        "topic_id": "CELL_BIOPHYS_02",
+        "title": "Proton-motive force as electrochemical potential",
+        "location": "Across the inner mitochondrial membrane",
+        "summary": "The proton-motive force combines the electrical membrane-potential component (Δψ) and the chemical proton-gradient component (ΔpH). With a declared matrix-minus-intermembrane-space convention, a common magnitude expression is Δp = Δψ - (2.303RT/F)ΔpH; signs depend on the direction convention.",
+        "inputs": ["matrix and intermembrane-space electrical potentials", "matrix and intermembrane-space pH", "temperature"],
+        "outputs": ["electrochemical driving force for H+ movement", "stored membrane energy"],
+        "key_molecules": ["H+", "Δψ", "ΔpH", "R", "T", "F"],
+        "source_ids": ["NCBI_MITOCHONDRION_PROTON_GRADIENT", "MITO_BIOENERGETICS_QUANTITATIVE_ATP"],
+        "caveats": ["Δψ alone is not the complete proton-motive force.", "State the membrane-side and sign conventions before numerical calculation.", "A measured membrane-potential dye signal does not independently measure ΔpH."],
+    },
+    {
+        "topic_id": "CELL_BIOPHYS_03",
+        "title": "Respiratory-complex proton-translocation coupling",
+        "location": "Inner mitochondrial membrane",
+        "summary": "In the conventional mammalian mitochondrial accounting per pair of electrons, Complex I translocates about 4 H+, Complex III about 4 H+, Complex IV about 2 H+, while Complex II does not pump protons. These are mechanistic reference values, not a universal rule for every organism or condition.",
+        "inputs": ["NADH-linked electron pair", "succinate/Complex-II-linked electron pair", "ubiquinone", "cytochrome c", "oxygen"],
+        "outputs": ["proton translocation", "electrochemical gradient"],
+        "key_molecules": ["Complex I", "Complex II", "Complex III", "Complex IV", "ubiquinone", "cytochrome c"],
+        "source_ids": ["MITO_ETC_OXPHOS_REVIEW", "NCBI_MITOCHONDRION_PROTON_GRADIENT"],
+        "caveats": ["Complex II transfers electrons but does not pump protons.", "Complex IV consumes matrix protons in water formation as well as contributing to proton translocation; distinguish pumped from chemical protons.", "Stoichiometry and coupling can differ across species and experimental conditions."],
+    },
+    {
+        "topic_id": "CELL_BIOPHYS_04",
+        "title": "Inner-membrane barrier, capacitance and proton leak",
+        "location": "Inner mitochondrial membrane and cristae",
+        "summary": "The inner membrane maintains charge and proton gradients by restricting passive ion movement and using selective protein pathways. Proton conductance or leak dissipates proton-motive force and can increase substrate oxidation and oxygen consumption without proportional ATP synthesis.",
+        "inputs": ["membrane integrity", "proton conductance", "respiratory-chain pumping", "uncoupling proteins and carriers"],
+        "outputs": ["membrane potential", "heat dissipation", "altered ATP/O2 coupling"],
+        "key_molecules": ["inner mitochondrial membrane", "H+", "uncoupling proteins", "adenine nucleotide translocase"],
+        "source_ids": ["MITO_ETC_OXPHOS_REVIEW", "MITO_BIOENERGETICS_QUANTITATIVE_ATP"],
+        "caveats": ["Proton leak is not automatically pathological; regulated uncoupling has physiological roles.", "Oxygen-consumption rate alone is not a direct measurement of ATP-production rate."],
+    },
+    {
+        "topic_id": "CELL_BIOPHYS_05",
+        "title": "ATP synthase rotary mechanics and coupling stoichiometry",
+        "location": "Inner mitochondrial membrane; F1 catalytic head faces the matrix",
+        "summary": "Proton flow through Fo drives rotation and conformational changes transmitted to F1 catalytic sites, enabling ADP and inorganic phosphate to form ATP. H+/ATP coupling depends on c-ring architecture and must be distinguished from additional transport costs.",
+        "inputs": ["proton-motive force", "ADP", "inorganic phosphate"],
+        "outputs": ["ATP", "proton return to matrix"],
+        "key_molecules": ["Fo", "F1", "c-ring", "rotor", "stator", "ADP", "Pi"],
+        "source_ids": ["ATP_SYNTHASE_ROTARY_REVIEW", "MITO_BIOENERGETICS_QUANTITATIVE_ATP"],
+        "caveats": ["Do not assume one universal H+/ATP ratio across all organisms.", "ATP/ADP exchange and phosphate import impose additional energetic costs.", "ATP synthase can run in reverse and hydrolyze ATP under some conditions."],
+    },
+    {
+        "topic_id": "CELL_BIOPHYS_06",
+        "title": "Thermodynamic coupling, kinetics and respiratory control",
+        "location": "Integrated cytosolic and mitochondrial metabolism",
+        "summary": "Oxidative phosphorylation is a coupled non-equilibrium system. Substrate supply, ADP availability, oxygen, redox state, membrane potential, proton leak and enzyme kinetics jointly influence respiratory flux; thermodynamic possibility is not equivalent to measured pathway flux.",
+        "inputs": ["fuel and reducing equivalents", "ADP/ATP", "oxygen", "phosphate", "membrane potential"],
+        "outputs": ["respiratory flux", "ATP synthesis rate", "heat and metabolic intermediates"],
+        "key_molecules": ["NADH/NAD+", "ATP/ADP/AMP", "O2", "Pi", "H+"],
+        "source_ids": ["MITO_BIOENERGETICS_QUANTITATIVE_ATP", "MITO_ETC_OXPHOS_REVIEW"],
+        "caveats": ["A static pathway diagram cannot predict real-time flux without measured inputs and a validated kinetic model.", "Cell type, substrate, temperature and physiological state alter respiratory control."],
+    },
+    {
+        "topic_id": "CELL_BIOPHYS_07",
+        "title": "Reactive oxygen species and electron leak",
+        "location": "Mitochondrial respiratory chain and matrix",
+        "summary": "A fraction of respiratory-chain electrons can reduce oxygen incompletely, producing reactive oxygen species such as superoxide. Production and removal depend on redox state, membrane potential, substrate supply and antioxidant systems.",
+        "inputs": ["electron-carrier reduction state", "oxygen", "respiratory-chain operating state", "antioxidant capacity"],
+        "outputs": ["superoxide and downstream reactive oxygen species", "redox signaling or oxidative damage depending on context"],
+        "key_molecules": ["O2", "superoxide", "hydrogen peroxide", "superoxide dismutase", "glutathione systems"],
+        "source_ids": ["MITO_ETC_OXPHOS_REVIEW"],
+        "caveats": ["ROS are not exclusively harmful; concentration, location, duration and clearance determine biological effect.", "Do not infer ROS levels from ATP yield or oxygen consumption alone."],
+    },
+)
+
 class MintraCellularRespirationKnowledge:
     """Queryable, source-linked knowledge and request builder for MINTRA."""
 
@@ -177,6 +294,8 @@ class MintraCellularRespirationKnowledge:
             "schema": KNOWLEDGE_SCHEMA,
             "agent_identity": "MINTRA",
             "topic_count": len(self._topics),
+            "biophysics_topic_count": len(BIOPHYSICS_TOPICS),
+            "biophysics_source_count": len(BIOPHYSICS_SOURCES),
             "source_count": len(self._sources),
             "topics": tuple(sorted(self._topics)),
             "source_status": KNOWLEDGE_STATUS,
@@ -287,6 +406,131 @@ class MintraCellularRespirationKnowledge:
                 "NCBI_MOLECULAR_BIOLOGY_OF_CELL_MITOCHONDRION",
             ],
         }
+
+
+    def list_biophysics_topics(self) -> tuple[dict, ...]:
+        """List biophysical mechanisms that extend the existing respiration knowledge."""
+        return tuple(dict(topic) for topic in BIOPHYSICS_TOPICS)
+
+    def get_biophysics_topic(self, topic_id: str) -> dict:
+        if not isinstance(topic_id, str):
+            raise KeyError("unknown cellular respiration biophysics topic_id")
+        for topic in BIOPHYSICS_TOPICS:
+            if topic["topic_id"] == topic_id:
+                source_map = {item["source_id"]: item for item in BIOPHYSICS_SOURCES}
+                return {
+                    "schema": "nebula.mintra_cellular_respiration_biophysics_topic/1",
+                    **dict(topic),
+                    "sources": [dict(source_map[item]) for item in topic["source_ids"]],
+                    "knowledge_status": KNOWLEDGE_STATUS,
+                }
+        raise KeyError("unknown cellular respiration biophysics topic_id")
+
+    def search_biophysics(self, query: str) -> tuple[dict, ...]:
+        if not isinstance(query, str) or not query.strip() or len(query) > 500:
+            raise ValueError("query must be non-empty text up to 500 characters")
+        terms = set(re.findall(r"[a-z0-9]+", query.lower()))
+        ranked = []
+        for topic in BIOPHYSICS_TOPICS:
+            haystack = " ".join((
+                topic["topic_id"], topic["title"], topic["location"], topic["summary"],
+                " ".join(topic["inputs"]), " ".join(topic["outputs"]),
+                " ".join(topic["key_molecules"]), " ".join(topic["caveats"]),
+            )).lower()
+            score = sum(1 for term in terms if term in haystack)
+            if score:
+                ranked.append((score, topic["topic_id"], self.get_biophysics_topic(topic["topic_id"])))
+        ranked.sort(key=lambda item: (-item[0], item[1]))
+        return tuple(item[2] for item in ranked)
+
+    def biophysics_manifest(self) -> dict:
+        return {
+            "schema": "nebula.mintra_cellular_respiration_biophysics/1",
+            "topic_count": len(BIOPHYSICS_TOPICS),
+            "source_count": len(BIOPHYSICS_SOURCES),
+            "topic_ids": tuple(item["topic_id"] for item in BIOPHYSICS_TOPICS),
+            "knowledge_status": KNOWLEDGE_STATUS,
+            "source_content_bytes_authenticated": False,
+            "claim_level_lineage_completed": False,
+            "numerical_measurements_available": False,
+            "live_sensor_data_connected": False,
+            "runtime_external_fetch_enabled": False,
+        }
+
+    def biophysical_relations(self) -> dict:
+        """Return equations with explicit conventions; no fabricated sensor values."""
+        return {
+            "schema": "nebula.mintra_cellular_respiration_biophysical_relations/1",
+            "relations": [
+                {
+                    "name": "redox_free_energy",
+                    "expression": "ΔG = -n F ΔE",
+                    "units": {"delta_g": "J mol-1", "F": "C mol-1", "delta_e": "V"},
+                    "scope": "For the reaction as written using the actual redox-potential difference.",
+                },
+                {
+                    "name": "proton_motive_force",
+                    "expression": "Δp = Δψ - (2.303 R T / F) ΔpH",
+                    "units": {"delta_p": "V", "delta_psi": "V", "delta_pH": "dimensionless"},
+                    "convention": "Matrix-minus-intermembrane-space differences; verify sign convention before numerical use.",
+                    "scope": "Electrochemical driving force; includes electrical and chemical components.",
+                },
+                {
+                    "name": "electrochemical_energy_per_mole_protons",
+                    "expression": "ΔG_H+ = -F Δp",
+                    "units": {"delta_g": "J mol-1", "F": "C mol-1", "delta_p": "V"},
+                    "scope": "Sign follows the stated direction of proton movement and Δp convention.",
+                },
+                {
+                    "name": "respiratory_chain_reference_pumping",
+                    "expression": "NADH-linked: I≈4 + III≈4 + IV≈2 H+ per 2 e-; succinate-linked: II=0 + III≈4 + IV≈2 H+ per 2 e-",
+                    "units": {"protons": "H+ per electron pair"},
+                    "scope": "Conventional mammalian mitochondrial reference accounting, not universal across organisms.",
+                },
+            ],
+            "fixed_universal_h_plus_per_atp": None,
+            "numeric_state_estimation_performed": False,
+            "knowledge_status": KNOWLEDGE_STATUS,
+        }
+
+    def prepare_biophysics_request(self, question: str, *, topic_ids: Iterable[str] | None = None) -> MintraRequest:
+        if not isinstance(question, str) or not question.strip() or len(question) > 8000:
+            raise ValueError("question must be non-empty text up to 8000 characters")
+        requested_ids = None if topic_ids is None else set(topic_ids)
+        selected = BIOPHYSICS_TOPICS if requested_ids is None else tuple(
+            topic for topic in BIOPHYSICS_TOPICS
+            if topic["topic_id"] in requested_ids
+        )
+        if topic_ids is not None and not selected:
+            raise ValueError("topic_ids must include at least one known biophysics topic")
+        source_map = {item["source_id"]: item for item in BIOPHYSICS_SOURCES}
+        source_ids = sorted({source_id for topic in selected for source_id in topic["source_ids"]})
+        evidence = tuple(
+            EvidenceItem(
+                evidence_id="BIOPHYSICS:" + source_id,
+                status=KNOWLEDGE_STATUS,
+                summary=source_map[source_id]["title"] + " — " + "; ".join(source_map[source_id]["scope"]),
+                source_uri=source_map[source_id]["url"],
+            )
+            for source_id in source_ids
+        )
+        context = "\n".join(
+            f"- {item['topic_id']} {item['title']}: {item['summary']} "
+            f"Caveats: {' '.join(item['caveats'])}"
+            for item in selected
+        )
+        message = (
+            "Answer using only the supplied cellular-respiration biophysics context. "
+            "Explain equations with units and sign conventions. Separate thermodynamics "
+            "from kinetics, distinguish reference stoichiometry from universal constants, "
+            "and state when measured data are absent. Do not infer clinical status.\n\n"
+            f"Question: {question.strip()}\n\nBiophysics context:\n{context}"
+        )
+        return MintraRequest(message=message, evidence=evidence)
+
+    def ask_biophysics(self, question: str, *, topic_ids: Iterable[str] | None = None):
+        """Route a biophysics question to the same existing MINTRAAgent."""
+        return self.agent.process(self.prepare_biophysics_request(question, topic_ids=topic_ids))
 
     def ask(self, question: str, *, topic_ids: Iterable[str] | None = None):
         """Pass a prepared evidence-bounded question to the same injected MINTRAAgent."""
