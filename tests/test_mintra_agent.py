@@ -1340,3 +1340,57 @@ class MintraRecoveryProposalTests(unittest.TestCase):
                 evidence_observed_at="2026-12-25T04:02:00+00:00",
                 operator_id="operator-1",
                 recorded_at="2026-12-25T04:03:00+00:00")
+
+
+class MintraRecoveryOwnerDecisionAgentTests(unittest.TestCase):
+    def test_agent_records_and_reviews_proposal_bound_decision_without_execution(self):
+        import os
+        import tempfile
+        from src.mintra_execution_ledger import SqliteExecutionLedger
+
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SqliteExecutionLedger(os.path.join(directory, "ledger.sqlite3"))
+            ledger.reserve(
+                action_id="agent-owner-action", adapter_id="github",
+                idempotency_key_sha256=None, request_sha256="a" * 64,
+                recorded_at="2026-12-25T04:00:00+00:00")
+            ledger.record_reconciliation(
+                action_id="agent-owner-action", operator_id="operator-1",
+                disposition="NO_REMOTE_EFFECT_CONFIRMED",
+                evidence_reference_sha256="b" * 64,
+                recorded_at="2026-12-25T04:01:00+00:00")
+            proposal = MINTRAAgent.build_recovery_proposal(
+                ledger, action_id="agent-owner-action", request_sha256="a" * 64,
+                evidence_content=b"synthetic evidence",
+                evidence_source_uri="https://evidence.example/agent-approval",
+                target_state="NO_REMOTE_EFFECT_OBSERVED",
+                evidence_observed_at="2026-12-25T04:02:00+00:00",
+                operator_id="operator-1",
+                recorded_at="2026-12-25T04:03:00+00:00")
+            decision = MINTRAAgent.record_recovery_owner_decision(
+                ledger, proposal_id=proposal["proposal_id"],
+                action_id="agent-owner-action", request_sha256="a" * 64,
+                owner_id="owner-1", decision="APPROVE",
+                authorization_reference_sha256="d" * 64,
+                decision_at="2026-12-25T04:10:00+00:00",
+                recorded_at="2026-12-25T04:11:00+00:00",
+                expires_at="2026-12-25T05:00:00+00:00")
+            self.assertTrue(decision["owner_approval_recorded"])
+            self.assertFalse(decision["owner_identity_authenticated"])
+            self.assertFalse(decision["retry_authorized"])
+            self.assertFalse(decision["execution_enabled"])
+            review = MINTRAAgent.review_recovery_owner_decision(
+                ledger, proposal_id=proposal["proposal_id"],
+                evaluated_at="2026-12-25T04:12:00+00:00")
+            self.assertEqual(review["decision_status"], "APPROVE")
+            self.assertFalse(review["external_actions_executed"])
+
+    def test_agent_rejects_ledger_without_owner_decision_contract(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent.record_recovery_owner_decision(
+                object(), proposal_id="p", action_id="a", request_sha256="a" * 64,
+                owner_id="owner", decision="APPROVE",
+                authorization_reference_sha256="b" * 64,
+                decision_at="2026-12-25T04:10:00+00:00",
+                recorded_at="2026-12-25T04:11:00+00:00",
+                expires_at="2026-12-25T05:00:00+00:00")
