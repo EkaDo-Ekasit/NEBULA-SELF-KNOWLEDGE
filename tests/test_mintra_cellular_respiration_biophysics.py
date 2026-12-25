@@ -34,7 +34,7 @@ class MintraCellularRespirationBiophysicsTests(unittest.TestCase):
 
     def test_complex_two_is_zero_proton_pumping_in_reference_model(self):
         topic = self.knowledge.get_biophysics_topic("CELL_BIOPHYS_03")
-        self.assertIn("Complex II does not pump protons.", topic["caveats"][0] if topic["caveats"] else "")
+        self.assertIn("Complex II transfers electrons but does not pump protons.", topic["caveats"][0] if topic["caveats"] else "")
         self.assertIn("4 H+", topic["summary"])
 
     def test_proton_leak_separates_oxygen_consumption_from_atp_output(self):
