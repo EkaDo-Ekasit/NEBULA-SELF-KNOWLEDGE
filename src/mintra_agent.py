@@ -168,6 +168,7 @@ class MintraResponse:
     next_steps: tuple[str, ...]
     provider_metadata: dict | None = None
     evidence_review: dict | None = None
+    request_trace: dict | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -206,6 +207,48 @@ class MINTRAAgent:
             "summary": item.summary,
             "source_uri": item.source_uri,
         } for item in items)
+
+    @staticmethod
+    def _build_request_trace(
+        request: MintraRequest,
+        evidence: Sequence[dict],
+        *,
+        provider_invoked: bool,
+        answer: str | None = None,
+    ) -> dict:
+        """Build content fingerprints for request/evidence/answer without retaining text."""
+        request_payload = {
+            "schema": "nebula.mintra_request/1",
+            "message": request.message,
+            "requested_action": request.requested_action,
+            "evidence": list(evidence),
+        }
+        evidence_payload = list(evidence)
+        canonical_request = json.dumps(
+            request_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        canonical_evidence = json.dumps(
+            evidence_payload, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        )
+        answer_digest = None
+        if answer is not None:
+            if not isinstance(answer, str):
+                raise ValueError("answer trace input must be text or None")
+            answer_digest = hashlib.sha256(answer.encode("utf-8")).hexdigest()
+        return {
+            "schema": "nebula.mintra_request_trace/1",
+            "hash_algorithm": "SHA-256",
+            "request_sha256": hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+            "evidence_manifest_sha256": hashlib.sha256(canonical_evidence.encode("utf-8")).hexdigest(),
+            "evidence_count": len(evidence_payload),
+            "evidence_ids": [item["evidence_id"] for item in evidence_payload],
+            "requested_action_present": request.requested_action is not None,
+            "provider_invoked": provider_invoked,
+            "answer_sha256": answer_digest,
+            "trace_semantics": "CONTENT_INTEGRITY_IDENTIFIER_NOT_AUTHENTICITY_OR_SOURCE_TRUTH",
+        }
 
     def inspect_repository(
         self,
@@ -2481,6 +2524,9 @@ class MINTRAAgent:
                 execution_status="NO_EXTERNAL_ACTION_EXECUTED",
                 evidence_summary=evidence,
                 next_steps=steps + ("CONNECT_AN_AUTHORIZED_MODEL_PROVIDER_TO_ENABLE_GENERATION",),
+                request_trace=self._build_request_trace(
+                    request, evidence, provider_invoked=False
+                ),
             )
 
         provider_result = self._provider.generate(
@@ -2541,6 +2587,9 @@ class MINTRAAgent:
             next_steps=steps + ("REVIEW_PROVIDER_EVIDENCE_REFERENCES_AND_SOURCE_SUPPORT",),
             provider_metadata=provider_metadata,
             evidence_review=evidence_review,
+            request_trace=self._build_request_trace(
+                request, evidence, provider_invoked=True, answer=answer
+            ),
         )
 
 
