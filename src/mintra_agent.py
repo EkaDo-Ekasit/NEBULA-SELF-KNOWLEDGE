@@ -11,6 +11,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from typing import Protocol, Sequence
+from src.mintra_genome_scale import human_genome_scale_manifest
 
 
 MINTRA_IDENTITY = {
@@ -2303,6 +2304,11 @@ class MINTRAAgent:
                 "A verified approval records a decision only and never authorizes retry or execution.",
             ],
         }
+
+    @staticmethod
+    def human_genome_scale_manifest() -> dict:
+        """Return evidence-labelled human genome scale metadata and chunking guidance."""
+        return human_genome_scale_manifest()
 
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
