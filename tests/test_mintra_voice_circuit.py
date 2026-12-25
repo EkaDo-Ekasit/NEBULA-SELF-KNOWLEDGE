@@ -127,15 +127,27 @@ class MintraVoiceCircuitTests(unittest.TestCase):
                 recognizer_authorized=True,
             )
 
-    def test_rejects_empty_transcript_and_invalid_synthesis_result(self):
+    def test_rejects_empty_transcript(self):
         self.recognizer.transcript = " "
         with self.assertRaises(ValueError):
             self.process()
+
+    def test_rejects_empty_synthesis_result_when_model_answer_exists(self):
+        class Provider:
+            def generate(self, **kwargs):
+                return "คำตอบจาก MINTRA"
+
+        circuit = MintraVoiceCircuit(
+            MINTRAAgent(Provider()), self.recognizer, self.synthesizer
+        )
         self.recognizer.transcript = "hello"
         self.synthesizer.audio = b""
         with self.assertRaises(ValueError):
-            self.process(user_requested_audio=True, voice_output_enabled=True)
-
+            circuit.process_audio(
+                self.audio, content_type="audio/wav", consent_to_process=True,
+                voice_input_enabled=True, recognizer_authorized=True,
+                voice_output_enabled=True, user_requested_audio=True,
+            )
 
 if __name__ == "__main__":
     unittest.main()
