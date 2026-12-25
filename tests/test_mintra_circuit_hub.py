@@ -9,6 +9,7 @@ from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
 from src.mintra_currency_knowledge import MintraCurrencyKnowledge
+from src.mintra_programming_language_knowledge import MintraProgrammingLanguageKnowledge
 from src.mintra_circuit_hub import MintraCircuitHub
 
 
@@ -54,11 +55,12 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
         self.assertFalse(report.currency_knowledge_connected)
+        self.assertFalse(report.programming_language_knowledge_connected)
         self.assertTrue(report.shared_agent_instance_verified)
         self.assertFalse(report.external_actions_executed)
         self.assertFalse(report.media_captured)
@@ -217,6 +219,33 @@ class MintraCircuitHubTests(unittest.TestCase):
         hub = MintraCircuitHub(self.agent)
         with self.assertRaises(RuntimeError):
             hub.currency_topics()
+
+
+    def test_programming_language_knowledge_must_share_same_agent(self):
+        other = MINTRAAgent(FakeProvider())
+        knowledge = MintraProgrammingLanguageKnowledge(other)
+        with self.assertRaises(ValueError):
+            MintraCircuitHub(self.agent, programming_languages=knowledge)
+
+    def test_hub_routes_programming_language_knowledge(self):
+        knowledge = MintraProgrammingLanguageKnowledge(self.agent)
+        hub = MintraCircuitHub(self.agent, programming_languages=knowledge)
+        report = hub.inspect()
+        self.assertIn("PROGRAMMING_LANGUAGES", report.connected_circuits)
+        self.assertTrue(report.programming_language_knowledge_connected)
+        self.assertEqual(len(hub.programming_languages()), 7)
+        self.assertEqual(len(hub.programming_language_topics()), 12)
+        self.assertEqual(hub.programming_language("python")["name"], "Python")
+        self.assertTrue(hub.search_programming_language("memory ownership borrowing"))
+        request = hub.prepare_programming_language_request(
+            "Explain Rust ownership", topic_ids=["CODE_06"]
+        )
+        self.assertTrue(request.evidence)
+
+    def test_programming_language_methods_require_configuration(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.programming_language_topics()
 
 if __name__ == "__main__":
     unittest.main()
