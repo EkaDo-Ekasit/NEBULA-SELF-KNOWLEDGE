@@ -157,3 +157,13 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Traceability statuses describe reference-path coverage only; they are not truth, quality, authenticity, or confidence judgments.
 - The supplied review trail must pass the existing hash-chain verifier. This still does not authenticate reviewer identity or anchor historical integrity externally.
 - The report is deterministic, in-memory, and read-only; no URL fetching, persistence, provider invocation, network, merge, deployment, or external action is performed.
+
+
+## MINTRA Evidence Gap Analysis
+
+- `MINTRAAgent.build_evidence_gap_analysis()` consumes the existing `nebula.mintra_claim_traceability/1` report.
+- It identifies no-reference claims, unknown evidence IDs, missing catalog source URIs, and evidence IDs without review records.
+- Optional required evidence IDs must be explicitly supplied by the operator in `required_evidence_ids_by_claim`; MINTRA does not invent evidence requirements.
+- Requirements referring to claim IDs absent from the traceability report remain visible as unmatched requirements.
+- Gap categories describe reference-path completeness only; they are not truth, confidence, source-quality, scientific-necessity, or legal-necessity judgments.
+- The report is deterministic and in-memory. No network, URL fetching, provider, persistence, filesystem write, or external action is performed.
