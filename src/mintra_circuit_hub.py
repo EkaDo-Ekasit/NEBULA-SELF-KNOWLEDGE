@@ -17,6 +17,7 @@ from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
+from src.mintra_currency_knowledge import MintraCurrencyKnowledge
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class MintraCircuitHubResult:
     persisted_by_hub: bool
     time_source_connected: bool
     cellular_respiration_knowledge_connected: bool
+    currency_knowledge_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -53,6 +55,7 @@ class MintraCircuitHub:
         perception: MintraPerceptionCircuit | None = None,
         time: MintraTimeCircuit | None = None,
         cellular_respiration: MintraCellularRespirationKnowledge | None = None,
+        currency: MintraCurrencyKnowledge | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -64,6 +67,7 @@ class MintraCircuitHub:
             "CROSS_MODAL": (perception, MintraPerceptionCircuit),
             "TIME": (time, MintraTimeCircuit),
             "CELLULAR_RESPIRATION": (cellular_respiration, MintraCellularRespirationKnowledge),
+            "CURRENCY": (currency, MintraCurrencyKnowledge),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -81,6 +85,7 @@ class MintraCircuitHub:
         self.perception_circuit = perception
         self.time_circuit = time
         self.cellular_respiration_knowledge = cellular_respiration
+        self.currency_knowledge = currency
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -93,6 +98,7 @@ class MintraCircuitHub:
             ("CROSS_MODAL", self.perception_circuit),
             ("TIME", self.time_circuit),
             ("CELLULAR_RESPIRATION", self.cellular_respiration_knowledge),
+            ("CURRENCY", self.currency_knowledge),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -106,6 +112,7 @@ class MintraCircuitHub:
             persisted_by_hub=False,
             time_source_connected=self.time_circuit is not None,
             cellular_respiration_knowledge_connected=self.cellular_respiration_knowledge is not None,
+            currency_knowledge_connected=self.currency_knowledge is not None,
         )
 
     def search(self, query: str, **authorization_and_query_options: Any):
@@ -216,3 +223,47 @@ class MintraCircuitHub:
         if self.cellular_respiration_knowledge is None:
             raise RuntimeError("MINTRA cellular respiration knowledge is not configured")
         return self.cellular_respiration_knowledge.energy_balance_per_glucose()
+
+    def currency_topics(self):
+        """List the local currency knowledge topics."""
+        if self.currency_knowledge is None:
+            raise RuntimeError("MINTRA currency knowledge is not configured")
+        return self.currency_knowledge.list_topics()
+
+    def search_currency(self, query: str):
+        """Search local currency knowledge without requesting live rates."""
+        if self.currency_knowledge is None:
+            raise RuntimeError("MINTRA currency knowledge is not configured")
+        return self.currency_knowledge.search_topics(query)
+
+    def list_currencies(self):
+        """Return the explicitly partial illustrative currency-code subset."""
+        if self.currency_knowledge is None:
+            raise RuntimeError("MINTRA currency knowledge is not configured")
+        return self.currency_knowledge.list_currencies()
+
+    def get_currency(self, code: str):
+        """Look up one code in the partial local currency subset."""
+        if self.currency_knowledge is None:
+            raise RuntimeError("MINTRA currency knowledge is not configured")
+        return self.currency_knowledge.get_currency(code)
+
+    def convert_currency_amount(self, amount, *, rate, source_code: str, target_code: str):
+        """Perform exact decimal arithmetic with a caller-supplied, unverified rate."""
+        if self.currency_knowledge is None:
+            raise RuntimeError("MINTRA currency knowledge is not configured")
+        return self.currency_knowledge.convert_amount(
+            amount, rate=rate, source_code=source_code, target_code=target_code
+        )
+
+    def prepare_currency_request(self, question: str, *, topic_ids=None):
+        """Prepare a source-linked question for the existing MINTRAAgent."""
+        if self.currency_knowledge is None:
+            raise RuntimeError("MINTRA currency knowledge is not configured")
+        return self.currency_knowledge.prepare_agent_request(question, topic_ids=topic_ids)
+
+    def ask_currency(self, question: str, *, topic_ids=None):
+        """Route a currency question through the shared MINTRAAgent."""
+        if self.currency_knowledge is None:
+            raise RuntimeError("MINTRA currency knowledge is not configured")
+        return self.currency_knowledge.ask(question, topic_ids=topic_ids)
