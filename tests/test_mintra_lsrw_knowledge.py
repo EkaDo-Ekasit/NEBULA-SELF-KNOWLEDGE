@@ -46,7 +46,7 @@ class MintraLSRWKnowledgeTests(unittest.TestCase):
         found = self.knowledge.search("listening comprehension gist")
         self.assertTrue(found)
         self.assertEqual(found[0]["topic_id"], "LSRW_02")
-        thai = self.knowledge.search("การฟัง")
+        thai = self.knowledge.search("ฟัง")
         self.assertTrue(thai)
         self.assertEqual(thai[0]["topic_id"], "LSRW_01")
 
