@@ -9,6 +9,7 @@ cooperative background-work circuit.
 from __future__ import annotations
 
 from copy import deepcopy
+import secrets
 from typing import Protocol
 
 
@@ -51,7 +52,7 @@ class MintraDeviceFileAccessCircuit:
             seen.add(provider_id)
             normalized.append((provider_id, adapter))
         self._providers = tuple(normalized)
-        self._file_handles: dict[str, tuple[str, str]] = {}
+        self._file_handles: dict[str, tuple[str, str, str]] = {}
 
     @staticmethod
     def _require_authorization(user_authorized: bool) -> None:
@@ -79,8 +80,9 @@ class MintraDeviceFileAccessCircuit:
                 raise ValueError("provider metadata must contain a non-empty file_id")
             if len(file_id) > 1024:
                 raise ValueError("file_id exceeds the supported length")
-            token = provider_id + "::" + file_id
-            self._file_handles[token] = (provider_id, file_id)
+            # Opaque, per-listing capability; do not expose provider file IDs.
+            token = secrets.token_urlsafe(32)
+            self._file_handles[token] = (provider_id, scope_id.strip(), file_id)
             metadata.pop("content", None)
             metadata.pop("bytes", None)
             metadata["provider_id"] = provider_id
@@ -97,7 +99,7 @@ class MintraDeviceFileAccessCircuit:
         self._require_authorization(user_authorized)
         if not isinstance(access_token, str) or access_token not in self._file_handles:
             raise LookupError("unknown file handle; list files in a granted scope first")
-        provider_id, file_id = self._file_handles[access_token]
+        provider_id, _scope_id, file_id = self._file_handles[access_token]
         data = dict(self._providers)[provider_id].read_file(file_id=file_id)
         if not isinstance(data, bytes):
             raise TypeError("provider read_file must return bytes")
@@ -108,6 +110,28 @@ class MintraDeviceFileAccessCircuit:
             "content": data, "size_bytes": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
             "content_retained_by_circuit": False,
+        }
+
+    def revoke_scope(self, *, provider_id: str, scope_id: str,
+                     user_authorized: bool = False) -> dict:
+        """Invalidate all outstanding handles for one user-revoked provider scope."""
+        self._require_authorization(user_authorized)
+        if not isinstance(scope_id, str) or not scope_id.strip() or len(scope_id) > 512:
+            raise ValueError("scope_id must identify a bounded OS-granted scope")
+        if provider_id not in dict(self._providers):
+            raise LookupError("unknown or unconfigured file provider")
+        target_scope = scope_id.strip()
+        revoked = [
+            token for token, (known_provider, known_scope, _file_id)
+            in self._file_handles.items()
+            if known_provider == provider_id and known_scope == target_scope
+        ]
+        for token in revoked:
+            del self._file_handles[token]
+        return {
+            "schema": SCHEMA, "status": "SCOPE_HANDLES_REVOKED",
+            "provider_id": provider_id, "scope_id": target_scope,
+            "revoked_handle_count": len(revoked),
         }
 
     def background_scan_handler(self):
@@ -146,6 +170,12 @@ class MintraDeviceFileAccessCircuit:
                 "OEM_OR_CLOUD_PROVIDER_ADAPTER",
             ),
             "active_file_handle_count": len(self._file_handles),
+            "active_scope_count": len({
+                (provider_id, scope_id)
+                for provider_id, scope_id, _file_id in self._file_handles.values()
+            }),
+            "opaque_file_handles": True,
+            "scope_revocation_supported": True,
             "read_only": True, "metadata_only_by_default": True,
             "user_authorization_required": True,
             "os_permission_required": True,
