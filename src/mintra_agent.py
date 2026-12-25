@@ -2168,6 +2168,62 @@ class MINTRAAgent:
             ],
         }
 
+    @staticmethod
+    def record_recovery_owner_decision(execution_ledger, *, proposal_id, action_id,
+                                       request_sha256, owner_id, decision,
+                                       authorization_reference_sha256,
+                                       decision_at, recorded_at, expires_at=None) -> dict:
+        """Append a proposal-bound owner decision; never dispatch or authorize retry."""
+        record = getattr(execution_ledger, "record_recovery_owner_decision", None)
+        if not callable(record):
+            raise ValueError("execution_ledger does not support owner decision events")
+        persisted = record(
+            proposal_id=proposal_id, action_id=action_id,
+            request_sha256=request_sha256, owner_id=owner_id,
+            decision=decision,
+            authorization_reference_sha256=authorization_reference_sha256,
+            decision_at=decision_at, recorded_at=recorded_at,
+            expires_at=expires_at,
+        )
+        return {
+            "schema": "nebula.mintra_recovery_owner_decision/1",
+            "proposal_id": proposal_id,
+            "action_id": action_id,
+            "request_sha256": request_sha256,
+            "decision": decision,
+            "approval_scope": "RECOVERY_OF_ORIGINAL_ACTION",
+            "persisted": persisted["persisted"],
+            "event_id": persisted["event_id"],
+            "owner_identity_authenticated": False,
+            "authorization_reference_verified": False,
+            "owner_approval_recorded": decision == "APPROVE",
+            "retry_authorized": False,
+            "execution_enabled": False,
+            "external_actions_executed": False,
+            "limitations": [
+                "owner_id is caller-supplied and is not authenticated by this module.",
+                "The authorization reference is represented by a digest and is not independently verified.",
+                "Approval is limited to the exact proposal and request digest; it does not authorize retry or execution.",
+                "A separate authenticated host policy and independently implemented recovery executor are not included.",
+            ],
+        }
+
+    @staticmethod
+    def review_recovery_owner_decision(execution_ledger, *, proposal_id, evaluated_at) -> dict:
+        """Read the latest proposal-bound owner decision without granting execution."""
+        review = getattr(execution_ledger, "review_recovery_owner_decision", None)
+        if not callable(review):
+            raise ValueError("execution_ledger does not support owner decision review")
+        result = review(proposal_id=proposal_id, evaluated_at=evaluated_at)
+        if not isinstance(result, dict):
+            raise ValueError("execution ledger returned an invalid owner decision review")
+        return {
+            **result,
+            "retry_authorized": False,
+            "execution_enabled": False,
+            "external_actions_executed": False,
+        }
+
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
         steps = (

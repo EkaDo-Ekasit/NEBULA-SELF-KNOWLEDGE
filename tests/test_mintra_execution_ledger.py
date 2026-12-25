@@ -169,3 +169,85 @@ class MintraRecoveryProposalLedgerTests(unittest.TestCase):
                 db.execute("UPDATE mintra_recovery_proposal_events SET target_state='STATE_UNKNOWN'")
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute("DELETE FROM mintra_recovery_proposal_events")
+
+
+class MintraRecoveryOwnerDecisionLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.temp_dir.name, "ledger.sqlite3")
+        self.ledger = SqliteExecutionLedger(self.path)
+        self.ledger.reserve(
+            action_id="owner-approval-action", adapter_id="github",
+            idempotency_key_sha256=None, request_sha256="a" * 64,
+            recorded_at="2026-12-25T04:00:00+00:00")
+        self.ledger.record_reconciliation(
+            action_id="owner-approval-action", operator_id="operator-1",
+            disposition="NO_REMOTE_EFFECT_CONFIRMED",
+            evidence_reference_sha256="b" * 64,
+            recorded_at="2026-12-25T04:01:00+00:00")
+        proposal = self.ledger.record_recovery_proposal(
+            action_id="owner-approval-action", request_sha256="a" * 64,
+            operator_id="operator-1", evidence_content_sha256="c" * 64,
+            evidence_source_uri="https://evidence.example/approval",
+            target_state="NO_REMOTE_EFFECT_OBSERVED",
+            evidence_observed_at="2026-12-25T04:02:00+00:00",
+            recorded_at="2026-12-25T04:03:00+00:00")
+        self.proposal_id = proposal["proposal_id"]
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def _decision(self, decision="APPROVE", expires_at="2026-12-25T05:00:00+00:00"):
+        return self.ledger.record_recovery_owner_decision(
+            proposal_id=self.proposal_id, action_id="owner-approval-action",
+            request_sha256="a" * 64, owner_id="owner-1", decision=decision,
+            authorization_reference_sha256="d" * 64,
+            decision_at="2026-12-25T04:10:00+00:00",
+            recorded_at="2026-12-25T04:11:00+00:00",
+            expires_at=expires_at)
+
+    def test_approval_is_exact_proposal_bound_and_never_enables_retry(self):
+        result = self._decision()
+        self.assertTrue(result["persisted"])
+        self.assertFalse(result["owner_identity_authenticated"])
+        self.assertFalse(result["retry_authorized"])
+        self.assertFalse(result["execution_enabled"])
+        review = self.ledger.review_recovery_owner_decision(
+            proposal_id=self.proposal_id, evaluated_at="2026-12-25T04:12:00+00:00")
+        self.assertEqual(review["decision_status"], "APPROVE")
+        self.assertFalse(review["retry_authorized"])
+        self.assertFalse(review["execution_enabled"])
+
+    def test_mismatched_request_digest_and_unknown_proposal_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.ledger.record_recovery_owner_decision(
+                proposal_id=self.proposal_id, action_id="owner-approval-action",
+                request_sha256="e" * 64, owner_id="owner-1", decision="APPROVE",
+                authorization_reference_sha256="d" * 64,
+                decision_at="2026-12-25T04:10:00+00:00",
+                recorded_at="2026-12-25T04:11:00+00:00",
+                expires_at="2026-12-25T05:00:00+00:00")
+        with self.assertRaises(ValueError):
+            self.ledger.review_recovery_owner_decision(
+                proposal_id="missing", evaluated_at="2026-12-25T04:12:00+00:00")
+
+    def test_approval_expires_and_revoke_is_append_only(self):
+        self._decision()
+        expired = self.ledger.review_recovery_owner_decision(
+            proposal_id=self.proposal_id, evaluated_at="2026-12-25T05:00:00+00:00")
+        self.assertEqual(expired["decision_status"], "EXPIRED")
+        revoked = self.ledger.record_recovery_owner_decision(
+            proposal_id=self.proposal_id, action_id="owner-approval-action",
+            request_sha256="a" * 64, owner_id="owner-1", decision="REVOKE",
+            authorization_reference_sha256="e" * 64,
+            decision_at="2026-12-25T04:20:00+00:00",
+            recorded_at="2026-12-25T04:21:00+00:00")
+        self.assertFalse(revoked["retry_authorized"])
+        review = self.ledger.review_recovery_owner_decision(
+            proposal_id=self.proposal_id, evaluated_at="2026-12-25T04:22:00+00:00")
+        self.assertEqual(review["decision_status"], "REVOKE")
+        with sqlite3.connect(self.path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE mintra_recovery_owner_decision_events SET decision='REJECT'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM mintra_recovery_owner_decision_events")

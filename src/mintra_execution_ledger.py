@@ -132,6 +132,28 @@ class SqliteExecutionLedger:
                 BEFORE DELETE ON mintra_recovery_proposal_events
                 BEGIN SELECT RAISE(ABORT,'MINTRA recovery proposal ledger is append-only'); END""")
 
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mintra_recovery_owner_decision_events (
+                    event_id TEXT PRIMARY KEY,
+                    proposal_id TEXT NOT NULL,
+                    action_id TEXT NOT NULL,
+                    request_sha256 TEXT NOT NULL,
+                    owner_id TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('APPROVE','REJECT','REVOKE')),
+                    approval_scope TEXT NOT NULL CHECK(approval_scope='RECOVERY_OF_ORIGINAL_ACTION'),
+                    authorization_reference_sha256 TEXT NOT NULL,
+                    decision_at TEXT NOT NULL,
+                    expires_at TEXT,
+                    recorded_at TEXT NOT NULL
+                )
+            """)
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_owner_decision_no_update
+                BEFORE UPDATE ON mintra_recovery_owner_decision_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA owner decision ledger is append-only'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS mintra_owner_decision_no_delete
+                BEFORE DELETE ON mintra_recovery_owner_decision_events
+                BEGIN SELECT RAISE(ABORT,'MINTRA owner decision ledger is append-only'); END""")
+
     def reserve(self, *, action_id, adapter_id, idempotency_key_sha256,
                 request_sha256, recorded_at):
         for name, value in (("action_id", action_id), ("adapter_id", adapter_id)):
@@ -389,3 +411,120 @@ class SqliteExecutionLedger:
                     WHERE action_id=? ORDER BY rowid
                 """, (action_id,)).fetchall()
         return [dict(row) for row in rows]
+
+    def record_recovery_owner_decision(self, *, proposal_id, action_id,
+                                       request_sha256, owner_id, decision,
+                                       authorization_reference_sha256,
+                                       decision_at, recorded_at, expires_at=None):
+        """Append an owner-declared decision bound to one exact recovery proposal.
+
+        owner_id is an asserted identity. This ledger does not authenticate the
+        operator, validate the authorization reference, or enable execution.
+        """
+        for name, value in (("proposal_id", proposal_id), ("action_id", action_id),
+                            ("owner_id", owner_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(name + " must be non-empty")
+        if decision not in {"APPROVE", "REJECT", "REVOKE"}:
+            raise ValueError("decision must be APPROVE, REJECT, or REVOKE")
+        if decision != "APPROVE" and expires_at is not None:
+            raise ValueError("expires_at is only valid for APPROVE decisions")
+        self._validate_digest("request_sha256", request_sha256)
+        self._validate_digest("authorization_reference_sha256",
+                              authorization_reference_sha256)
+        self._timestamp(decision_at)
+        self._timestamp(recorded_at)
+        if expires_at is not None:
+            self._timestamp(expires_at)
+        parsed_decision = datetime.fromisoformat(decision_at.replace("Z", "+00:00"))
+        parsed_recorded = datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
+        if parsed_recorded < parsed_decision:
+            raise ValueError("recorded_at must not precede decision_at")
+        if decision == "APPROVE":
+            if expires_at is None:
+                raise ValueError("APPROVE requires an explicit expires_at")
+            parsed_expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+            if parsed_expiry <= parsed_decision:
+                raise ValueError("expires_at must be later than decision_at")
+        with self._connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            proposal = db.execute("""
+                SELECT proposal_id, action_id, request_sha256
+                FROM mintra_recovery_proposal_events WHERE proposal_id=?
+            """, (proposal_id,)).fetchone()
+            if proposal is None:
+                raise ValueError("owner decision has no matching recovery proposal")
+            if proposal["action_id"] != action_id or proposal["request_sha256"] != request_sha256:
+                raise ValueError("owner decision does not match exact proposal action/request digest")
+            if decision == "REVOKE":
+                latest = db.execute("""
+                    SELECT decision FROM mintra_recovery_owner_decision_events
+                    WHERE proposal_id=? ORDER BY rowid DESC LIMIT 1
+                """, (proposal_id,)).fetchone()
+                if latest is None or latest["decision"] != "APPROVE":
+                    raise ValueError("REVOKE requires a latest APPROVE decision")
+            payload = {
+                "proposal_id": proposal_id, "action_id": action_id,
+                "request_sha256": request_sha256, "owner_id": owner_id,
+                "decision": decision, "approval_scope": "RECOVERY_OF_ORIGINAL_ACTION",
+                "authorization_reference_sha256": authorization_reference_sha256,
+                "decision_at": decision_at, "expires_at": expires_at,
+                "recorded_at": recorded_at,
+            }
+            event_id = self._digest(payload)
+            db.execute("""
+                INSERT INTO mintra_recovery_owner_decision_events
+                (event_id,proposal_id,action_id,request_sha256,owner_id,decision,
+                 approval_scope,authorization_reference_sha256,decision_at,expires_at,recorded_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            """, (event_id, proposal_id, action_id, request_sha256, owner_id,
+                  decision, "RECOVERY_OF_ORIGINAL_ACTION",
+                  authorization_reference_sha256, decision_at, expires_at, recorded_at))
+            db.commit()
+        return {
+            "persisted": True, "event_id": event_id, "proposal_id": proposal_id,
+            "decision": decision, "approval_scope": "RECOVERY_OF_ORIGINAL_ACTION",
+            "owner_identity_authenticated": False,
+            "retry_authorized": False, "execution_enabled": False,
+        }
+
+    def review_recovery_owner_decision(self, *, proposal_id, evaluated_at):
+        """Read the latest decision for one proposal without authorizing execution."""
+        self._timestamp(evaluated_at)
+        with self._connection() as db:
+            proposal = db.execute("""
+                SELECT proposal_id, action_id, request_sha256
+                FROM mintra_recovery_proposal_events WHERE proposal_id=?
+            """, (proposal_id,)).fetchone()
+            if proposal is None:
+                raise ValueError("unknown recovery proposal")
+            row = db.execute("""
+                SELECT * FROM mintra_recovery_owner_decision_events
+                WHERE proposal_id=? ORDER BY rowid DESC LIMIT 1
+            """, (proposal_id,)).fetchone()
+        status = "NOT_REVIEWED"
+        if row is not None:
+            status = row["decision"]
+            if status == "APPROVE":
+                expiry = datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00"))
+                evaluation = datetime.fromisoformat(evaluated_at.replace("Z", "+00:00"))
+                if evaluation >= expiry:
+                    status = "EXPIRED"
+        return {
+            "schema": "nebula.mintra_recovery_owner_decision_review/1",
+            "proposal_id": proposal_id,
+            "action_id": proposal["action_id"],
+            "request_sha256": proposal["request_sha256"],
+            "decision_status": status,
+            "latest_event_id": row["event_id"] if row is not None else None,
+            "owner_id": row["owner_id"] if row is not None else None,
+            "approval_scope": row["approval_scope"] if row is not None else None,
+            "decision_at": row["decision_at"] if row is not None else None,
+            "expires_at": row["expires_at"] if row is not None else None,
+            "owner_identity_authenticated": False,
+            "authorization_reference_verified": False,
+            "retry_authorized": False,
+            "execution_enabled": False,
+            "read_only": True,
+        }
+
