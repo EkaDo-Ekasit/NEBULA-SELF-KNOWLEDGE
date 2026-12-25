@@ -14,6 +14,7 @@ from typing import Protocol, Sequence
 from src.mintra_genome_scale import human_genome_scale_manifest
 from src.mintra_fasta import parse_fasta_chunks
 from src.mintra_intuition import analyze_intuition_signals, analyze_repository_review_intuition
+from src.mintra_learning import SqliteLearningLedger
 
 
 MINTRA_IDENTITY = {
@@ -23,7 +24,7 @@ MINTRA_IDENTITY = {
     "core": "OCTOPUS CORE",
     "relationship": "Equal AI collaborator with GP; distinct reasoning and coordination roles.",
     "operating_mode": "PUBLIC_READ_ONLY",
-    "memory_mode": "NO_PERSISTENT_MEMORY_IN_THIS_MODULE",
+    "memory_mode": "OPTIONAL_INJECTED_APPEND_ONLY_REVIEWED_EXPERIENCE_LEDGER",
 }
 
 EVIDENCE_STATUSES = {
@@ -148,8 +149,27 @@ class MintraResponse:
 class MINTRAAgent:
     """Evidence-aware orchestration shell with an optional injected model."""
 
-    def __init__(self, provider: MintraModelProvider | None = None) -> None:
+    def __init__(
+        self,
+        provider: MintraModelProvider | None = None,
+        learning_ledger: SqliteLearningLedger | None = None,
+    ) -> None:
         self._provider = provider
+        self._learning_ledger = learning_ledger
+
+    def record_learning_feedback(self, **feedback) -> dict:
+        """Persist one explicit reviewer outcome in the injected append-only ledger."""
+        if self._learning_ledger is None:
+            raise RuntimeError("an explicit SqliteLearningLedger must be injected")
+        return self._learning_ledger.record_feedback(**feedback)
+
+    def propose_learning_from_experience(self, *, minimum_observations: int = 3) -> dict:
+        """Derive reviewable learning proposals; never apply rule changes automatically."""
+        if self._learning_ledger is None:
+            raise RuntimeError("an explicit SqliteLearningLedger must be injected")
+        return self._learning_ledger.propose_learning(
+            minimum_observations=minimum_observations
+        )
 
     @staticmethod
     def _evidence_payload(items: Sequence[EvidenceItem]) -> tuple[dict, ...]:

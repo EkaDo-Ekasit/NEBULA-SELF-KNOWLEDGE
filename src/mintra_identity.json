@@ -17,7 +17,7 @@
     "auto_deploy": false,
     "external_actions": "OWNER_APPROVAL_REQUIRED",
     "model_provider_default": "NOT_CONFIGURED",
-    "persistent_memory": "NOT_IMPLEMENTED",
+    "persistent_memory": "OPTIONAL_INJECTED_APPEND_ONLY_REVIEWED_EXPERIENCE_LEDGER",
     "network_access": false
   },
   "evidence_statuses": [
@@ -34,7 +34,8 @@
   "limitations": [
     "This manifest describes software identity and policy; it is not proof of a conscious or autonomous entity.",
     "No language model is bundled or connected by default.",
-    "No tools, network requests, repository writes, or external actions are executed.",
-    "A model response is not source verification and requires evidence review."
+    "A model response is not source verification and requires evidence review.",
+    "Reviewed experience memory is available only through an explicitly injected local SQLite ledger; no default database path is created.",
+    "Learning proposals are advisory and never modify intuition rules or execute actions automatically."
   ]
 }
