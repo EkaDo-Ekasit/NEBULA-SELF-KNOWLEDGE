@@ -133,3 +133,29 @@ print(result.to_dict()["evidence_review"])
 ```
 
 For structured results MINTRA checks whether cited evidence IDs exist in the supplied input and flags unknown IDs. Provider/model/request metadata is provider-declared and is not independently attested. A matching ID proves only reference membership, not that the source supports a claim or is authentic. Plain-text providers remain supported but are explicitly labeled as not providing machine-checkable references. No network adapter, credentials, provider selection, or external action is added by this contract.
+
+
+### MINTRA Evidence Consensus Engine
+
+The existing MINTRA agent can reconcile structured observations about the same proposition:
+
+```python
+from src.mintra_agent import MINTRAAgent, EvidenceItem
+
+evidence = [
+    EvidenceItem("source-a", "SOURCE_VERIFIED", "Observed source A"),
+    EvidenceItem("source-b", "SOURCE_UNVERIFIED", "Unverified source B"),
+]
+observations = [
+    {"observation_id": "obs-a", "claim_id": "claim-1",
+     "proposition": "The service is active.", "position": "SUPPORTS",
+     "evidence_ids": ["source-a"]},
+    {"observation_id": "obs-b", "claim_id": "claim-1",
+     "proposition": "The service is active.", "position": "CONTRADICTS",
+     "evidence_ids": ["source-b"]},
+]
+consensus = MINTRAAgent().build_evidence_consensus(observations, evidence)
+print(consensus["claims"])
+```
+
+Each observation requires a unique observation ID, a claim ID, one exact proposition, a direction (`SUPPORTS`, `CONTRADICTS`, or `MENTIONS`), and evidence IDs. A claim ID cannot be reused for a different proposition. Unknown references are preserved but excluded from directional evidence groups. Conflicting directions are reported as `CONFLICTING_EVIDENCE_DIRECTIONS`; this is not a truth verdict. Evidence status is retained without invented weighting or confidence scores. The workflow is deterministic, in-memory, and read-only.
