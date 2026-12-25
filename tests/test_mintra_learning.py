@@ -1,0 +1,77 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+
+from src.mintra_learning import SqliteLearningLedger
+
+
+class SqliteLearningLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.ledger = SqliteLearningLedger(
+            os.path.join(self.temp_dir.name, "learning.sqlite3")
+        )
+        self.assessment = "a" * 64
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def record(self, outcome, index):
+        return self.ledger.record_feedback(
+            pattern_key="repeated-timeout",
+            assessment_id=self.assessment,
+            outcome=outcome,
+            evidence_ids=["evidence-" + str(index)],
+            reviewer_id="reviewer-fixture",
+            recorded_at="2026-12-25T05:00:00+07:00",
+        )
+
+    def test_feedback_is_persisted_and_hash_chain_verifies(self):
+        result = self.record("CONFIRMED_USEFUL", 1)
+        self.assertEqual(result["status"], "RECORDED")
+        self.assertTrue(self.ledger.verify_chain()["valid"])
+        self.assertEqual(self.ledger.verify_chain()["verified_event_count"], 1)
+
+    def test_duplicate_feedback_is_idempotent(self):
+        first = self.record("FALSE_POSITIVE", 1)
+        second = self.record("FALSE_POSITIVE", 1)
+        self.assertEqual(first["feedback_id"], second["feedback_id"])
+        self.assertEqual(second["status"], "DUPLICATE_IGNORED")
+        self.assertEqual(self.ledger.verify_chain()["verified_event_count"], 1)
+
+    def test_repeated_misses_create_proposal_without_rule_change(self):
+        for index in range(3):
+            self.record("MISSED_SIGNAL", index)
+        result = self.ledger.propose_learning()
+        self.assertEqual(result["proposal_count"], 1)
+        proposal = result["proposals"][0]
+        self.assertEqual(proposal["proposal"], "INVESTIGATE_MISSING_PATTERN")
+        self.assertFalse(proposal["rule_change_applied"])
+        self.assertFalse(result["rule_changes_applied"])
+
+    def test_mixed_feedback_does_not_force_a_proposal(self):
+        self.record("CONFIRMED_USEFUL", 1)
+        self.record("FALSE_POSITIVE", 2)
+        self.record("INCONCLUSIVE", 3)
+        self.assertEqual(self.ledger.propose_learning()["proposal_count"], 0)
+
+    def test_ledger_rejects_update_and_delete(self):
+        self.record("CONFIRMED_USEFUL", 1)
+        with sqlite3.connect(self.ledger.database_path) as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE mintra_reviewed_experience_events SET payload_json='{}'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("DELETE FROM mintra_reviewed_experience_events")
+
+    def test_invalid_feedback_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.ledger.record_feedback(
+                pattern_key="x", assessment_id="not-a-digest",
+                outcome="CONFIRMED_USEFUL", evidence_ids=["e1"],
+                reviewer_id="r", recorded_at="2026-12-25T05:00:00+07:00",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
