@@ -5,7 +5,9 @@ import unittest
 
 from src.mintra_agent import MINTRAAgent
 from src.mintra_learning import SqliteLearningLedger
+from src.mintra_intuition import analyze_intuition_signals
 from src.mintra_learning_bridge import (
+    validate_intuition_assessment,
     record_reviewed_intuition_outcome,
     run_reviewed_intuition_learning_cycle,
 )
@@ -23,19 +25,14 @@ class ReviewedIntuitionLearningBridgeTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def assessment(self, index):
-        return {
-            "schema": "nebula.mintra_intuition_assessment/1",
-            "assessment_id": hashlib.sha256(
-                ("assessment-" + str(index)).encode()
-            ).hexdigest(),
-            "signals": [{
-                "signal_id": "signal-" + str(index),
-                "category": "ANOMALY",
-                "severity": "HIGH",
-                "evidence_status": "SOURCE_UNVERIFIED",
-                "evidence_ids": ["source-evidence-" + str(index)],
-            }],
-        }
+        return analyze_intuition_signals([{
+            "signal_id": "signal-" + str(index),
+            "category": "ANOMALY",
+            "severity": "HIGH",
+            "evidence_status": "SOURCE_UNVERIFIED",
+            "summary": "Reviewed fixture signal",
+            "evidence_ids": ["source-evidence-" + str(index)],
+        }])
 
     def test_explicit_feedback_is_recorded_and_chain_verified(self):
         result = record_reviewed_intuition_outcome(
@@ -73,6 +70,26 @@ class ReviewedIntuitionLearningBridgeTests(unittest.TestCase):
             record_reviewed_intuition_outcome(
                 self.agent, assessment,
                 outcome="CONFIRMED_USEFUL",
+                reviewer_id="reviewer-fixture",
+                recorded_at="2026-12-25T08:00:00+07:00",
+            )
+        self.assertEqual(self.ledger.verify_chain()["verified_event_count"], 0)
+
+    def test_assessment_digest_and_signal_consistency_are_verified(self):
+        assessment = self.assessment(7)
+        self.assertTrue(validate_intuition_assessment(assessment)["valid"])
+        tampered = dict(assessment)
+        tampered["signals"] = [dict(assessment["signals"][0])]
+        tampered["signals"][0]["signal_id"] = "tampered-signal"
+        with self.assertRaisesRegex(ValueError, "signal_ids"):
+            validate_intuition_assessment(tampered)
+
+    def test_assessment_decision_mismatch_fails_before_ledger_write(self):
+        assessment = self.assessment(8)
+        assessment["decision"] = "MONITOR"
+        with self.assertRaisesRegex(ValueError, "decision"):
+            record_reviewed_intuition_outcome(
+                self.agent, assessment, outcome="CONFIRMED_USEFUL",
                 reviewer_id="reviewer-fixture",
                 recorded_at="2026-12-25T08:00:00+07:00",
             )

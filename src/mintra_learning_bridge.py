@@ -42,16 +42,9 @@ def record_reviewed_intuition_outcome(
     category/severity/evidence-status tuples. Real evidence IDs must be present;
     signal IDs are never substituted for evidence references.
     """
-    if not isinstance(assessment, dict):
-        raise ValueError("assessment must be an object")
-    if assessment.get("schema") != "nebula.mintra_intuition_assessment/1":
-        raise ValueError("unsupported MINTRA intuition assessment schema")
-    assessment_id = assessment.get("assessment_id")
-    if not _is_sha256(assessment_id):
-        raise ValueError("assessment_id must be a lowercase SHA-256 digest")
-    signals = assessment.get("signals")
-    if not isinstance(signals, list) or not signals:
-        raise ValueError("assessment must contain at least one signal")
+    integrity = validate_intuition_assessment(assessment)
+    assessment_id = integrity["assessment_id"]
+    signals = assessment["signals"]
 
     signatures = set()
     evidence_ids = set()
@@ -147,4 +140,91 @@ def run_reviewed_intuition_learning_cycle(
             "Learning proposals are count-based heuristics and require owner review.",
             "No model weights, intuition rules, prompts, or external systems are modified.",
         ],
+    }
+
+
+def validate_intuition_assessment(assessment: dict) -> dict:
+    """Verify the canonical identity digest and signal-level consistency."""
+    if not isinstance(assessment, dict):
+        raise ValueError("assessment must be an object")
+    if assessment.get("schema") != "nebula.mintra_intuition_assessment/1":
+        raise ValueError("unsupported MINTRA intuition assessment schema")
+    signals = assessment.get("signals")
+    if not isinstance(signals, list) or not signals:
+        raise ValueError("assessment must contain at least one signal")
+
+    severity_points = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 5}
+    evidence_multipliers = {
+        "SOURCE_VERIFIED": 1.0, "STATIC_ANALYSIS_ONLY": 0.75,
+        "ALLOWLIST_DECLARATION_ONLY": 0.5, "DECLARED_EVIDENCE_REFERENCE_ONLY": 0.5,
+        "UNVALIDATED_STATIC_DECLARATION": 0.35, "SOURCE_UNVERIFIED": 0.25,
+        "SYNTHETIC_FIXTURE": 0.1, "SIMULATION_ASSUMPTION": 0.1,
+        "NOT_AVAILABLE": 0.0,
+    }
+    categories = {"CHANGE", "ANOMALY", "CONFLICT", "GAP", "DEPENDENCY"}
+    seen = set()
+    total = 0.0
+    verified_critical = verified_conflict = False
+    any_critical = any_conflict = verified_high_anomaly = False
+
+    for signal in signals:
+        if not isinstance(signal, dict):
+            raise ValueError("each assessment signal must be an object")
+        sid, category = signal.get("signal_id"), signal.get("category")
+        severity, status = signal.get("severity"), signal.get("evidence_status")
+        refs = signal.get("evidence_ids")
+        if not isinstance(sid, str) or not sid.strip():
+            raise ValueError("each signal requires a non-empty signal_id")
+        if sid in seen:
+            raise ValueError("assessment contains duplicate signal_ids")
+        seen.add(sid)
+        if category not in categories:
+            raise ValueError("assessment contains an unsupported signal category")
+        if severity not in severity_points:
+            raise ValueError("assessment contains an unsupported signal severity")
+        if status not in evidence_multipliers:
+            raise ValueError("assessment contains an unsupported evidence status")
+        if not isinstance(refs, list) or any(not isinstance(x, str) or not x.strip() for x in refs) or len(set(refs)) != len(refs):
+            raise ValueError("assessment contains invalid signal evidence_ids")
+        points = round(severity_points[severity] * evidence_multipliers[status], 2)
+        if isinstance(signal.get("triage_points"), bool) or signal.get("triage_points") != points:
+            raise ValueError("assessment signal triage_points do not match its declared inputs")
+        total += points
+        verified_critical |= severity == "CRITICAL" and status == "SOURCE_VERIFIED"
+        verified_conflict |= category == "CONFLICT" and status == "SOURCE_VERIFIED"
+        any_critical |= severity == "CRITICAL"
+        any_conflict |= category == "CONFLICT"
+        verified_high_anomaly |= category == "ANOMALY" and severity in {"HIGH", "CRITICAL"} and status == "SOURCE_VERIFIED"
+
+    total = round(total, 2)
+    ids = sorted(seen)
+    if assessment.get("signal_ids") != ids:
+        raise ValueError("assessment signal_ids do not match its signal records")
+    if assessment.get("signal_count") != len(signals):
+        raise ValueError("assessment signal_count does not match its signal records")
+    if assessment.get("triage_points") != total:
+        raise ValueError("assessment triage_points do not match its signal records")
+
+    if verified_critical or verified_conflict:
+        decision = "HOLD_AND_ESCALATE"
+    elif any_critical or any_conflict or verified_high_anomaly or total >= 5:
+        decision = "REVIEW_REQUIRED"
+    else:
+        decision = "MONITOR"
+    if assessment.get("decision") != decision:
+        raise ValueError("assessment decision does not match its signal records")
+
+    identity = {
+        "schema": "nebula.mintra_intuition_assessment/1",
+        "decision": decision,
+        "signal_ids": ids,
+        "triage_points": total,
+    }
+    digest = hashlib.sha256(_canonical(identity).encode("utf-8")).hexdigest()
+    if assessment.get("assessment_id") != digest:
+        raise ValueError("assessment_id SHA-256 mismatch")
+    return {
+        "valid": True, "assessment_id": digest, "signal_count": len(signals),
+        "triage_points": total, "identity_digest_verified": True,
+        "signal_consistency_verified": True, "source_evidence_authenticated": False,
     }
