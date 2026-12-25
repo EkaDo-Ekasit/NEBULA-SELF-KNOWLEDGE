@@ -8,6 +8,7 @@ from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
+from src.mintra_currency_knowledge import MintraCurrencyKnowledge
 from src.mintra_circuit_hub import MintraCircuitHub
 
 
@@ -53,10 +54,11 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
+        self.assertFalse(report.currency_knowledge_connected)
         self.assertTrue(report.shared_agent_instance_verified)
         self.assertFalse(report.external_actions_executed)
         self.assertFalse(report.media_captured)
@@ -191,6 +193,30 @@ class MintraCircuitHubTests(unittest.TestCase):
                 host_authorized=True,
             )
 
+
+
+    def test_currency_knowledge_must_share_same_agent(self):
+        other = MINTRAAgent(FakeProvider())
+        with self.assertRaises(ValueError):
+            MintraCircuitHub(self.agent, currency=MintraCurrencyKnowledge(other))
+
+    def test_hub_routes_currency_knowledge_and_decimal_conversion(self):
+        knowledge = MintraCurrencyKnowledge(self.agent)
+        hub = MintraCircuitHub(self.agent, currency=knowledge)
+        report = hub.inspect()
+        self.assertIn("CURRENCY", report.connected_circuits)
+        self.assertTrue(report.currency_knowledge_connected)
+        self.assertEqual(len(hub.currency_topics()), 7)
+        self.assertEqual(hub.get_currency("thb")["numeric_code"], "764")
+        converted = hub.convert_currency_amount("100", rate="35.5", source_code="USD", target_code="THB")
+        self.assertEqual(converted["target_amount"], "3550.0")
+        self.assertFalse(converted["live_rate_fetched"])
+        self.assertTrue(hub.search_currency("exchange rate quote"))
+
+    def test_currency_methods_require_configuration(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.currency_topics()
 
 if __name__ == "__main__":
     unittest.main()
