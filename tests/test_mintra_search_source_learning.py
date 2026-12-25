@@ -1,6 +1,7 @@
 import unittest
 
 from src.mintra_search_source_learning import (
+    MintraSearchSourceLearning,
     discover_search_access_paths,
     normalize_search_source_catalog,
     record_reviewed_search_access_outcome,
@@ -115,6 +116,22 @@ class SearchSourceLearningTests(unittest.TestCase):
                 reviewer_id="owner-review",
                 recorded_at="2026-12-25T08:00:00+07:00",
             )
+
+
+    def test_agent_bound_facade_uses_existing_learning_agent(self):
+        agent = FakeLearningAgent()
+        learning = MintraSearchSourceLearning(agent)
+        plan = learning.discover([source()])
+        result = learning.record_reviewed_outcome(
+            plan,
+            source_id="provider-a",
+            outcome="CONFIRMED_USEFUL",
+            evidence_ids=["evidence:official-docs-001"],
+            reviewer_id="owner-review",
+            recorded_at="2026-12-25T08:00:00+07:00",
+        )
+        self.assertEqual(result["source_id"], "provider-a")
+        self.assertEqual(len(agent.feedback), 1)
 
     def test_rejects_unreviewed_or_unknown_outcome_and_source(self):
         agent = FakeLearningAgent()
