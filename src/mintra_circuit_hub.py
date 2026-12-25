@@ -15,6 +15,7 @@ from src.mintra_camera_circuit import MintraCameraCircuit
 from src.mintra_external_first_search import MintraExternalFirstSearchCircuit
 from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
+from src.mintra_time_circuit import MintraTimeCircuit
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class MintraCircuitHubResult:
     external_actions_executed: bool
     media_captured: bool
     persisted_by_hub: bool
+    time_source_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -47,6 +49,7 @@ class MintraCircuitHub:
         voice: MintraVoiceCircuit | None = None,
         camera: MintraCameraCircuit | None = None,
         perception: MintraPerceptionCircuit | None = None,
+        time: MintraTimeCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -56,6 +59,7 @@ class MintraCircuitHub:
             "VOICE": (voice, MintraVoiceCircuit),
             "CAMERA": (camera, MintraCameraCircuit),
             "CROSS_MODAL": (perception, MintraPerceptionCircuit),
+            "TIME": (time, MintraTimeCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -71,6 +75,7 @@ class MintraCircuitHub:
         self.voice_circuit = voice
         self.camera_circuit = camera
         self.perception_circuit = perception
+        self.time_circuit = time
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -81,6 +86,7 @@ class MintraCircuitHub:
             ("VOICE", self.voice_circuit),
             ("CAMERA", self.camera_circuit),
             ("CROSS_MODAL", self.perception_circuit),
+            ("TIME", self.time_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -92,6 +98,7 @@ class MintraCircuitHub:
             external_actions_executed=False,
             media_captured=False,
             persisted_by_hub=False,
+            time_source_connected=self.time_circuit is not None,
         )
 
     def search(self, query: str, **authorization_and_query_options: Any):
@@ -119,3 +126,21 @@ class MintraCircuitHub:
         if self.perception_circuit is None:
             raise RuntimeError("MINTRA cross-modal perception circuit is not configured")
         return self.perception_circuit.review_session(**consent_and_review_options)
+
+    def read_time(self, timezone_name: str = "UTC"):
+        """Read time through the explicitly injected host clock adapter."""
+        if self.time_circuit is None:
+            raise RuntimeError("MINTRA time circuit is not configured")
+        return self.time_circuit.read_time(timezone_name)
+
+    def measure_elapsed(self, start, end):
+        """Measure elapsed time using same-domain monotonic snapshots."""
+        if self.time_circuit is None:
+            raise RuntimeError("MINTRA time circuit is not configured")
+        return self.time_circuit.measure_elapsed(start, end)
+
+    def assess_deadline(self, deadline: str, **options: Any):
+        """Assess a deadline without scheduling or dispatching a notification."""
+        if self.time_circuit is None:
+            raise RuntimeError("MINTRA time circuit is not configured")
+        return self.time_circuit.assess_deadline(deadline, **options)
