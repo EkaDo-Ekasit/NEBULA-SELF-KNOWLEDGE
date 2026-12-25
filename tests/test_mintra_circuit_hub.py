@@ -5,6 +5,7 @@ from src.mintra_agent import MINTRAAgent
 from src.mintra_camera_circuit import MintraCameraCircuit
 from src.mintra_external_first_search import MintraExternalFirstSearchCircuit
 from src.mintra_perception_circuit import MintraPerceptionCircuit
+from src.mintra_image_editing_circuit import MintraImageEditingCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
 from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_cellular_respiration import MintraCellularRespirationKnowledge
@@ -35,6 +36,11 @@ class FakeVision:
         return "visible object"
 
 
+class FakeImageEditor:
+    def edit_image(self, *, image_bytes, content_type, instruction, output_type):
+        return b"\x89PNG\r\n\x1a\n" + b"edited", "image/png"
+
+
 class FakeClock:
     def wall_time(self):
         return datetime(2026, 12, 25, 1, 0, tzinfo=timezone.utc)
@@ -57,7 +63,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME", "CELLULAR_RESPIRATION", "CURRENCY", "PROGRAMMING_LANGUAGES", "LSRW", "BOREDOM", "BACKGROUND_WORK", "CALL_RECORDING", "DEVICE_FILE_ACCESS", "MIGRATION", "MICROPHONE", "IMAGE_EDITING")
         )
         self.assertFalse(report.time_source_connected)
         self.assertFalse(report.cellular_respiration_knowledge_connected)
@@ -68,6 +74,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertFalse(report.external_actions_executed)
         self.assertFalse(report.media_captured)
         self.assertFalse(report.persisted_by_hub)
+        self.assertFalse(report.image_editing_circuit_connected)
 
     def test_cellular_respiration_knowledge_must_share_same_agent(self):
         other = MINTRAAgent(FakeProvider())
@@ -275,6 +282,35 @@ class MintraCircuitHubTests(unittest.TestCase):
         hub = MintraCircuitHub(self.agent)
         with self.assertRaises(RuntimeError):
             hub.lsrw_skills()
+
+
+    def test_hub_routes_image_editing_without_overwriting_source(self):
+        circuit = MintraImageEditingCircuit(FakeImageEditor())
+        hub = MintraCircuitHub(self.agent, image_editing=circuit)
+        report = hub.inspect()
+        self.assertIn("IMAGE_EDITING", report.connected_circuits)
+        self.assertTrue(report.image_editing_circuit_connected)
+        result = hub.edit_image(
+            b"\xff\xd8\xff" + b"source",
+            content_type="image/jpeg",
+            instruction="Remove background",
+            consent_to_edit=True,
+            physical_user_gesture=True,
+            image_editing_enabled=True,
+            adapter_authorized=True,
+        )
+        self.assertEqual(result.status, "EDITED_IMAGE_READY")
+        self.assertFalse(result.source_overwritten)
+        self.assertEqual(hub.inspect_image_editing()["schema"],
+                         "nebula.mintra_image_editing/1")
+
+    def test_hub_image_editing_requires_configuration(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.inspect_image_editing()
+        with self.assertRaises(RuntimeError):
+            hub.edit_image(b"image")
+
 
 if __name__ == "__main__":
     unittest.main()
