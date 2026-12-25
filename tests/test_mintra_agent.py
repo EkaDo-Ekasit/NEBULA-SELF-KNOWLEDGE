@@ -1519,8 +1519,13 @@ class MintraIntegratedEvidenceReviewTests(unittest.TestCase):
         self.assertFalse(result["conflict_claims"][0]["truth_determined"])
         self.assertFalse(result["execution_enabled"])
         self.assertFalse(result["persistent_memory_written"])
+        conflict_signals = [
+            signal for signal in result["intuition_assessment"]["signals"]
+            if signal["category"] == "CONFLICT"
+        ]
+        self.assertEqual(len(conflict_signals), 1)
         self.assertEqual(
-            result["intuition_assessment"]["signals"][-1]["evidence_status"],
+            conflict_signals[0]["evidence_status"],
             "DECLARED_EVIDENCE_REFERENCE_ONLY",
         )
 
