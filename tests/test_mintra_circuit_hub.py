@@ -46,7 +46,7 @@ class FakeImageEditor:
 
 class FakeVideoRenderer:
     def render_video(self, *, clips, timeline, output_content_type):
-        return b"\\x00\\x00\\x00\\x18ftypisom" + b"rendered", "video/mp4"
+        return b"\x00\x00\x00\x18ftypisom" + b"rendered", "video/mp4"
 
 
 class FakeClock:
@@ -91,7 +91,7 @@ class MintraCircuitHubTests(unittest.TestCase):
         hub = MintraCircuitHub(self.agent, video_editing=circuit)
         self.assertTrue(hub.inspect().video_editing_circuit_connected)
         self.assertTrue(hub.inspect_video_editing()["timeline_edl_supported"])
-        source = b"\\x00\\x00\\x00\\x18ftypisom" + b"source"
+        source = b"\x00\x00\x00\x18ftypisom" + b"source"
         result = hub.edit_video(
             [{"clip_id": "a", "data": source, "content_type": "video/mp4"}],
             [{"clip_id": "a", "timeline_start_ms": 0, "source_start_ms": 0, "source_end_ms": 1000}],
