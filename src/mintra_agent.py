@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from typing import Protocol, Sequence
 from src.mintra_genome_scale import human_genome_scale_manifest
 from src.mintra_fasta import parse_fasta_chunks
+from src.mintra_intuition import analyze_intuition_signals
 
 
 MINTRA_IDENTITY = {
@@ -2320,6 +2321,15 @@ class MINTRAAgent:
         source authenticity or biological correctness.
         """
         return parse_fasta_chunks(lines, chunk_size=chunk_size, source_uri=source_uri)
+
+    @staticmethod
+    def analyze_intuition_signals(observations: list[dict]) -> dict:
+        """Run deterministic early-warning triage over supplied evidence signals.
+
+        This is not consciousness, probabilistic truth estimation, or autonomous
+        decision-making. It is stateless and never executes an external action.
+        """
+        return analyze_intuition_signals(observations)
 
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
