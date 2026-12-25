@@ -1575,3 +1575,57 @@ class MintraIntegratedEvidenceReviewTests(unittest.TestCase):
         self.assertEqual(result["conflict_claims"], [])
         self.assertEqual(result["intuition_assessment"]["decision"], "INSUFFICIENT_SIGNAL")
 
+
+
+class MintraAgentInputIntegrityTests(unittest.TestCase):
+    def test_request_rejects_duplicate_evidence_ids_before_provider_call(self):
+        item = EvidenceItem("same-id", "SOURCE_UNVERIFIED", "First record")
+        duplicate = EvidenceItem("same-id", "SOURCE_VERIFIED", "Second record")
+        with self.assertRaises(ValueError):
+            MintraRequest("Review evidence", (item, duplicate))
+
+    def test_request_rejects_non_evidence_objects(self):
+        with self.assertRaises(ValueError):
+            MintraRequest("Review evidence", ({"evidence_id": "not-a-record"},))
+
+    def test_request_rejects_oversized_message(self):
+        with self.assertRaises(ValueError):
+            MintraRequest("x" * 20001)
+
+    def test_evidence_rejects_invalid_field_types_and_lengths(self):
+        with self.assertRaises(ValueError):
+            EvidenceItem(123, "SOURCE_UNVERIFIED", "Summary")
+        with self.assertRaises(ValueError):
+            EvidenceItem("e-1", "SOURCE_UNVERIFIED", "x" * 8001)
+        with self.assertRaises(ValueError):
+            EvidenceItem("e-1", "SOURCE_UNVERIFIED", "Summary", source_uri=" " * 2)
+
+    def test_provider_output_bounds_citation_count_and_request_id(self):
+        with self.assertRaises(ValueError):
+            MintraProviderOutput(
+                text="Answer", provider_id="provider", model_id="model",
+                cited_evidence_ids=tuple(f"e-{i}" for i in range(101)),
+            )
+        with self.assertRaises(ValueError):
+            MintraProviderOutput(
+                text="Answer", provider_id="provider", model_id="model",
+                request_id=" " * 3,
+            )
+
+    def test_process_rejects_wrong_request_type_before_provider_call(self):
+        provider = FakeProvider()
+        with self.assertRaises(TypeError):
+            MINTRAAgent(provider).process({"message": "not a request"})
+        self.assertEqual(provider.calls, [])
+
+    def test_valid_request_keeps_existing_evidence_review_behavior(self):
+        evidence = EvidenceItem("source-001", "SOURCE_UNVERIFIED", "Reference only")
+        provider = FakeProvider(MintraProviderOutput(
+            text="A cautious answer.",
+            provider_id="fixture-provider",
+            model_id="fixture-model",
+            cited_evidence_ids=("source-001",),
+        ))
+        result = MINTRAAgent(provider).process(MintraRequest("Review", (evidence,)))
+        self.assertEqual(result.evidence_review["citation_reference_status"], "REFERENCES_MATCH_INPUT")
+        self.assertEqual(result.evidence_review["source_verification"], "NOT_PERFORMED")
