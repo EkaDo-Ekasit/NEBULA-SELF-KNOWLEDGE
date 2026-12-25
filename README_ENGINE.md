@@ -265,3 +265,8 @@ No concrete provider adapter, credential, token, or service connection is bundle
 ### MINTRA execution reconciliation review
 
 The existing durable execution ledger now exposes reservations that have no execution outcome. `MINTRAAgent.review_pending_execution_reconciliation()` presents these records as a read-only human-review queue. An operator may append a reconciliation disposition (`REMOTE_EFFECT_CONFIRMED`, `NO_REMOTE_EFFECT_CONFIRMED`, or `UNRESOLVED`) with a SHA-256 digest of the evidence reference. The disposition is an operator declaration, not independent verification. Reconciliation events have separate append-only storage and UPDATE/DELETE guards. No target service is inspected, no action is retried, and no retry is authorized by this workflow.
+
+
+### MINTRA evidence-bound recovery proposal
+
+The durable execution ledger now stores non-executable recovery proposals in a separate append-only table. `MINTRAAgent.build_recovery_proposal()` hashes operator-supplied evidence bytes, requires an exact matching action/request reservation and a latest `NO_REMOTE_EFFECT_CONFIRMED` reconciliation declaration, and records a proposal only when the supplied target-state assessment is `NO_REMOTE_EFFECT_OBSERVED`. The evidence bytes are not retained. The source URI is not fetched or authenticated; the digest identifies the supplied bytes only. Each proposal remains `PROPOSED`, requires separate owner approval bound to the exact request SHA-256, and has `retry_authorized=false` and `execution_enabled=false`. No retry, adapter dispatch, source retrieval, or external action is implemented.
