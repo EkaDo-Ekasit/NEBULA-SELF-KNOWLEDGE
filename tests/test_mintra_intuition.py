@@ -95,3 +95,79 @@ class MintraIntuitionCircuitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MintraRepositoryReviewIntuitionIntegrationTests(unittest.TestCase):
+    def workflow(self):
+        return {
+            "schema": "nebula.mintra_repository_review/1",
+            "workflow_id": "workflow-fixture-1",
+            "intelligence_report": {
+                "schema": "nebula.mintra_intelligence_report/1",
+                "findings": [
+                    {
+                        "finding": "UNRESOLVED_STATIC_IMPORTS",
+                        "count": 2,
+                        "evidence_status": "STATIC_ANALYSIS_ONLY",
+                        "meaning": "Static imports remain unresolved in the supplied registry.",
+                    },
+                    {
+                        "finding": "DECLARED_REPOSITORY_RELATIONSHIPS",
+                        "count": 1,
+                        "evidence_status": "DECLARED_EVIDENCE_REFERENCE_ONLY",
+                        "meaning": "A repository relationship is declared but not independently verified.",
+                    },
+                ],
+            },
+            "review_plan": {
+                "schema": "nebula.mintra_review_plan/1",
+                "plan_id": "plan-fixture-1",
+                "tasks": [
+                    {
+                        "task_id": "task-fixture-1",
+                        "finding": "UNRESOLVED_STATIC_IMPORTS",
+                        "task_type": "REVIEW_UNRESOLVED_IMPORTS",
+                        "priority": "HIGH",
+                    },
+                    {
+                        "task_id": "task-fixture-2",
+                        "finding": "DECLARED_REPOSITORY_RELATIONSHIPS",
+                        "task_type": "VERIFY_RELATIONSHIP_EVIDENCE",
+                        "priority": "HIGH",
+                    },
+                ],
+            },
+        }
+
+    def test_repository_review_findings_flow_into_intuition(self):
+        result = MINTRAAgent.analyze_repository_review_intuition(self.workflow())
+        self.assertEqual(result["signal_count"], 2)
+        self.assertEqual(result["source_workflow_id"], "workflow-fixture-1")
+        self.assertEqual(result["decision"], "REVIEW_REQUIRED")
+        self.assertFalse(result["review_task_references_are_evidence"])
+        self.assertTrue(all(row["evidence_ids"] == [] for row in result["signals"]))
+        self.assertFalse(result["execution_enabled"])
+        self.assertFalse(result["persistent_memory_written"])
+
+    def test_integration_is_deterministic(self):
+        workflow = self.workflow()
+        first = MINTRAAgent.analyze_repository_review_intuition(workflow)
+        second = MINTRAAgent.analyze_repository_review_intuition(workflow)
+        self.assertEqual(first["assessment_id"], second["assessment_id"])
+
+    def test_invalid_workflow_schema_fails_closed(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent.analyze_repository_review_intuition({"schema": "unknown"})
+
+    def test_unknown_findings_are_preserved_as_unverified_anomalies(self):
+        workflow = self.workflow()
+        workflow["intelligence_report"]["findings"] = [{
+            "finding": "NEW_UNCLASSIFIED_FINDING",
+            "count": 1,
+            "evidence_status": "SOURCE_UNVERIFIED",
+        }]
+        result = MINTRAAgent.analyze_repository_review_intuition(workflow)
+        self.assertEqual(result["signals"][0]["category"], "ANOMALY")
+        self.assertEqual(result["signals"][0]["evidence_status"], "SOURCE_UNVERIFIED")
+
+
