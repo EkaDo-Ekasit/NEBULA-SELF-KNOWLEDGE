@@ -18,7 +18,8 @@ class MintraFastaStreamingTests(unittest.TestCase):
         self.assertEqual(chunks[0]["hash_scope"], "NORMALIZED_UPPERCASE_SEQUENCE_BYTES_ONLY")
         self.assertEqual(chunks[0]["source_reference_status"], "SOURCE_UNVERIFIED")
         self.assertFalse(chunks[0]["source_file_hash_verified"])
-        self.assertFalse(chunks[0]["sequence_retained"])
+        self.assertTrue(chunks[0]["sequence_included_in_output"])
+        self.assertFalse(chunks[0]["sequence_persisted_by_parser"])
 
     def test_agent_exposes_streaming_fasta_ingestion(self):
         chunks = list(MINTRAAgent.parse_fasta_chunks([">x\n", "acgt\n"], chunk_size=2))
