@@ -89,3 +89,22 @@ The dependency map's LOCAL_FILE_MATCH means a static import string matched a Pyt
 ## Safety and evidence boundary
 
 No network access, credential access, code execution of scanned files, decorator execution, package installation, remote repository enumeration, deployment, merge, or automated external write is implemented. GitHub Actions runs unit tests only. All JSONL outputs preserve prior observations and skip duplicate source snapshots. MINTRA's identity manifest describes software roles and policies; it is not evidence of consciousness, independent agency, or persistent memory.
+
+
+### MINTRA integrated repository review flow
+
+The existing inspection and review-planning circuits can now be run as one deterministic in-memory workflow:
+
+```python
+from src.mintra_agent import MINTRAAgent
+
+result = MINTRAAgent().run_repository_review(
+    code_registry_records=code_registry_records,
+    repository_allowlist_records=repository_allowlist_records,
+)
+print(result["workflow_id"], result["status"])
+print(result["intelligence_report"])
+print(result["review_plan"])
+```
+
+The workflow composes `inspect_repository()` and `build_review_plan()` without replacing either circuit. Its workflow ID is a SHA-256 digest of the intelligence schema, deterministic review-plan ID, and source-record count; it is an identifier, not an authenticity proof. The workflow explicitly reports `provider_invoked=false`, `execution_enabled=false`, `external_actions_executed=false`, and `snapshots_written=false`. All review tasks remain recommendations requiring owner approval.

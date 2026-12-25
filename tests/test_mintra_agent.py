@@ -186,5 +186,44 @@ class MintraAgentTests(unittest.TestCase):
         self.assertIn("SYNTHETIC_FIXTURE", EVIDENCE_STATUSES)
 
 
+    def test_integrated_repository_review_composes_existing_circuits(self):
+        records = [
+            {
+                "path": "src/a.py", "sha256": "a" * 64, "language": "python",
+                "evidence_status": "SOURCE_VERIFIED",
+                "imports": [
+                    {"kind": "STATIC_IMPORT_OBSERVED", "module": "missing_pkg",
+                     "names": [], "level": 0, "line": 1}
+                ],
+                "declarations": [],
+            }
+        ]
+        first = MINTRAAgent().run_repository_review(records)
+        second = MINTRAAgent().run_repository_review(records)
+        self.assertEqual(first["schema"], "nebula.mintra_repository_review/1")
+        self.assertEqual(first["status"], "REVIEW_REQUIRED")
+        self.assertEqual(first["workflow_id"], second["workflow_id"])
+        self.assertEqual(first["review_plan"]["task_count"], 1)
+        self.assertEqual(first["intelligence_report"]["dependency_summary"]["unresolved_edges"], 1)
+        self.assertFalse(first["execution_enabled"])
+        self.assertFalse(first["external_actions_executed"])
+        self.assertFalse(first["snapshots_written"])
+        self.assertFalse(first["provider_invoked"])
+        self.assertTrue(all(
+            task["execution_status"] == "NOT_EXECUTED"
+            for task in first["review_plan"]["tasks"]
+        ))
+
+    def test_integrated_repository_review_empty_input_is_explicit(self):
+        result = MINTRAAgent().run_repository_review([])
+        self.assertEqual(result["status"], "NO_REVIEW_TASKS")
+        self.assertEqual(result["review_plan"]["task_count"], 0)
+        self.assertEqual(result["intelligence_report"]["status"], "NO_SOURCE_RECORDS")
+
+    def test_integrated_repository_review_rejects_invalid_input(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent().run_repository_review(["not-a-record"])
+
+
 if __name__ == "__main__":
     unittest.main()
