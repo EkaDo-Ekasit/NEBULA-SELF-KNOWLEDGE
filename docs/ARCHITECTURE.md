@@ -167,3 +167,14 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Requirements referring to claim IDs absent from the traceability report remain visible as unmatched requirements.
 - Gap categories describe reference-path completeness only; they are not truth, confidence, source-quality, scientific-necessity, or legal-necessity judgments.
 - The report is deterministic and in-memory. No network, URL fetching, provider, persistence, filesystem write, or external action is performed.
+
+
+## MINTRA Autonomous Review Planner
+
+- `MINTRAAgent.build_autonomous_review_plan()` consumes the existing `nebula.mintra_evidence_gap_analysis/1` output.
+- Known gap categories map to explicit review instructions; unknown categories are preserved as high-priority manual-review tasks.
+- Identical gap records are consolidated with an occurrence count; task ordering and content identifiers are deterministic.
+- Priority represents review order only, not risk, truth, evidence quality, or confidence.
+- Every task remains `NOT_EXECUTED` and `UNASSIGNED`, with `owner_approval_required=true`.
+- The planner performs no source retrieval, provider invocation, persistence, network, assignment, merge, deployment, or external action.
+- “Autonomous” describes plan construction only; it does not grant independent authority to execute tasks.
