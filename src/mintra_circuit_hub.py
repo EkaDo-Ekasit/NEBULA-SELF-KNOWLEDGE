@@ -22,6 +22,7 @@ from src.mintra_programming_language_knowledge import MintraProgrammingLanguageK
 from src.mintra_lsrw_knowledge import MintraLSRWKnowledge
 from src.mintra_boredom_circuit import MintraBoredomCircuit
 from src.mintra_background_work import MintraBackgroundWorkCircuit
+from src.mintra_call_recording import MintraCallRecordingCircuit
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class MintraCircuitHubResult:
     lsrw_knowledge_connected: bool
     boredom_circuit_connected: bool
     background_work_circuit_connected: bool
+    call_recording_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -68,6 +70,7 @@ class MintraCircuitHub:
         lsrw: MintraLSRWKnowledge | None = None,
         boredom: MintraBoredomCircuit | None = None,
         background_work: MintraBackgroundWorkCircuit | None = None,
+        call_recording: MintraCallRecordingCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -84,6 +87,7 @@ class MintraCircuitHub:
             "LSRW": (lsrw, MintraLSRWKnowledge),
             "BOREDOM": (boredom, MintraBoredomCircuit),
             "BACKGROUND_WORK": (background_work, MintraBackgroundWorkCircuit),
+            "CALL_RECORDING": (call_recording, MintraCallRecordingCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -106,6 +110,7 @@ class MintraCircuitHub:
         self.lsrw_knowledge = lsrw
         self.boredom_circuit = boredom
         self.background_work_circuit = background_work
+        self.call_recording_circuit = call_recording
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -123,6 +128,7 @@ class MintraCircuitHub:
             ("LSRW", self.lsrw_knowledge),
             ("BOREDOM", self.boredom_circuit),
             ("BACKGROUND_WORK", self.background_work_circuit),
+            ("CALL_RECORDING", self.call_recording_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -141,7 +147,32 @@ class MintraCircuitHub:
             lsrw_knowledge_connected=self.lsrw_knowledge is not None,
             boredom_circuit_connected=self.boredom_circuit is not None,
             background_work_circuit_connected=self.background_work_circuit is not None,
+            call_recording_circuit_connected=self.call_recording_circuit is not None,
         )
+
+    def start_call(self, **authorization_and_call_options: Any):
+        """Place a call through the injected telephony adapter with explicit authorization."""
+        if self.call_recording_circuit is None:
+            raise RuntimeError("MINTRA call-recording circuit is not configured")
+        return self.call_recording_circuit.start_call(**authorization_and_call_options)
+
+    def end_call(self, **authorization_and_call_options: Any):
+        """End a call through the injected telephony adapter with explicit authorization."""
+        if self.call_recording_circuit is None:
+            raise RuntimeError("MINTRA call-recording circuit is not configured")
+        return self.call_recording_circuit.end_call(**authorization_and_call_options)
+
+    def save_call_recording(self, **consent_and_storage_options: Any):
+        """Save supplied call audio only after all-participant recording consent."""
+        if self.call_recording_circuit is None:
+            raise RuntimeError("MINTRA call-recording circuit is not configured")
+        return self.call_recording_circuit.save_recording(**consent_and_storage_options)
+
+    def inspect_call(self, **options: Any):
+        """Inspect call metadata without accessing audio."""
+        if self.call_recording_circuit is None:
+            raise RuntimeError("MINTRA call-recording circuit is not configured")
+        return self.call_recording_circuit.inspect_call(**options)
 
     def search(self, query: str, **authorization_and_query_options: Any):
         """Pass a search request to the external-first circuit without weakening its gates."""
