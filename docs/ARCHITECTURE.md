@@ -178,3 +178,14 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - Every task remains `NOT_EXECUTED` and `UNASSIGNED`, with `owner_approval_required=true`.
 - The planner performs no source retrieval, provider invocation, persistence, network, assignment, merge, deployment, or external action.
 - “Autonomous” describes plan construction only; it does not grant independent authority to execute tasks.
+
+
+## MINTRA scoped external-action authority
+
+- MINTRAAgent.evaluate_external_action_authority() evaluates an action request against an explicit owner-authority policy and adapter capability declaration.
+- A broad grant can express all system scopes (authorized_scopes=["*"]) and action classes (allowed_action_types=["*"]); it does not create service connections or credentials.
+- The evaluator checks grant status, scope, action type, adapter connection, declared permission, supported action types, and write idempotency keys.
+- External communication, financial transactions, irreversible deletion, deployment, security-permission changes, high/critical impact, and non-reversible actions require action-specific approval bound to the exact request digest.
+- The output is a policy decision record only. ALLOW_AUTONOMOUS_EXECUTION means eligible for a separately implemented executor; no action is executed here.
+- Adapter permission declarations are not independently audited by this module. Decision hashes are deterministic identifiers, not authenticity proofs or durable audit anchors.
+- No credentials, service tokens, network clients, persistent audit storage, merge, or deployment are added.
