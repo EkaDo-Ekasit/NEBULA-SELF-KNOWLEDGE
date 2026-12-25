@@ -143,6 +143,8 @@ class MintraRepositoryReviewIntuitionIntegrationTests(unittest.TestCase):
         result = MINTRAAgent.analyze_repository_review_intuition(self.workflow())
         self.assertEqual(result["signal_count"], 2)
         self.assertEqual(result["source_workflow_id"], "workflow-fixture-1")
+        self.assertEqual(result["schema"], "nebula.mintra_intuition_assessment/1")
+        self.assertEqual(result["integration_schema"], "nebula.mintra_repository_review_intuition/1")
         self.assertEqual(result["decision"], "MONITOR")
         self.assertFalse(result["review_task_references_are_evidence"])
         self.assertTrue(all(row["evidence_ids"] == [] for row in result["signals"]))
