@@ -1,10 +1,12 @@
 import unittest
+from datetime import datetime, timezone
 
 from src.mintra_agent import MINTRAAgent
 from src.mintra_camera_circuit import MintraCameraCircuit
 from src.mintra_external_first_search import MintraExternalFirstSearchCircuit
 from src.mintra_perception_circuit import MintraPerceptionCircuit
 from src.mintra_voice_circuit import MintraVoiceCircuit
+from src.mintra_time_circuit import MintraTimeCircuit
 from src.mintra_circuit_hub import MintraCircuitHub
 
 
@@ -28,9 +30,18 @@ class FakeVision:
         return "visible object"
 
 
+class FakeClock:
+    def wall_time(self):
+        return datetime(2026, 12, 25, 1, 0, tzinfo=timezone.utc)
+
+    def monotonic_ns(self):
+        return 123456789
+
+
 class MintraCircuitHubTests(unittest.TestCase):
     def setUp(self):
         self.agent = MINTRAAgent(FakeProvider())
+        self.time = MintraTimeCircuit(self.agent, FakeClock(), clock_domain_id="hub-test-clock")
 
     def test_inspect_reports_only_injected_circuits(self):
         search = MintraExternalFirstSearchCircuit(
@@ -41,12 +52,38 @@ class MintraCircuitHubTests(unittest.TestCase):
         self.assertEqual(report.schema, "nebula.mintra_circuit_hub/1")
         self.assertEqual(report.connected_circuits, ("SEARCH",))
         self.assertEqual(
-            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL")
+            report.unavailable_circuits, ("VOICE", "CAMERA", "CROSS_MODAL", "TIME")
         )
+        self.assertFalse(report.time_source_connected)
         self.assertTrue(report.shared_agent_instance_verified)
         self.assertFalse(report.external_actions_executed)
         self.assertFalse(report.media_captured)
         self.assertFalse(report.persisted_by_hub)
+
+    def test_time_circuit_must_share_same_agent(self):
+        other = MINTRAAgent(FakeProvider())
+        other_time = MintraTimeCircuit(other, FakeClock(), clock_domain_id="other")
+        with self.assertRaises(ValueError):
+            MintraCircuitHub(self.agent, time=other_time)
+
+    def test_hub_reads_time_through_injected_clock(self):
+        hub = MintraCircuitHub(self.agent, time=self.time)
+        report = hub.inspect()
+        self.assertIn("TIME", report.connected_circuits)
+        self.assertTrue(report.time_source_connected)
+        self.assertEqual(hub.read_time("Asia/Bangkok").local_time,
+                         "2026-12-25T08:00:00+07:00")
+
+    def test_hub_time_circuit_does_not_schedule_deadlines(self):
+        hub = MintraCircuitHub(self.agent, time=self.time)
+        result = hub.assess_deadline("2026-12-25T02:00:00+00:00")
+        self.assertEqual(result["status"], "NOT_DUE")
+        self.assertFalse(result["notification_scheduled"])
+
+    def test_time_methods_require_configured_circuit(self):
+        hub = MintraCircuitHub(self.agent)
+        with self.assertRaises(RuntimeError):
+            hub.read_time()
 
     def test_rejects_circuit_using_a_different_agent_instance(self):
         other_agent = MINTRAAgent(FakeProvider())
