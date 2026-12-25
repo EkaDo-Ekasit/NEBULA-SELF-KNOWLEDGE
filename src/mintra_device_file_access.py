@@ -19,6 +19,10 @@ SCHEMA = "nebula.mintra_device_file_access/1"
 class DeviceFileProvider(Protocol):
     """OS-mediated provider for one explicitly granted file scope."""
 
+    def is_scope_granted(self, *, scope_id: str) -> bool:
+        """Re-check whether the OS still grants access to this scope."""
+        ...
+
     def list_files(self, *, scope_id: str) -> list[dict]:
         """Return metadata for files visible in this granted scope."""
         ...
@@ -45,10 +49,12 @@ class MintraDeviceFileAccessCircuit:
             provider_id = provider_id.strip()
             if provider_id in seen:
                 raise ValueError("provider_id values must be unique")
-            if not callable(getattr(adapter, "list_files", None)) or not callable(
-                getattr(adapter, "read_file", None)
-            ):
-                raise TypeError("provider must implement list_files and read_file")
+            if not all(callable(getattr(adapter, method, None)) for method in (
+                "is_scope_granted", "list_files", "read_file"
+            )):
+                raise TypeError(
+                    "provider must implement is_scope_granted, list_files, and read_file"
+                )
             seen.add(provider_id)
             normalized.append((provider_id, adapter))
         self._providers = tuple(normalized)
@@ -59,6 +65,22 @@ class MintraDeviceFileAccessCircuit:
         if user_authorized is not True:
             raise PermissionError("explicit user authorization is required")
 
+    def _revoke_scope_handles(self, provider_id: str, scope_id: str) -> int:
+        revoked = [
+            token for token, (known_provider, known_scope, _file_id)
+            in self._file_handles.items()
+            if known_provider == provider_id and known_scope == scope_id
+        ]
+        for token in revoked:
+            del self._file_handles[token]
+        return len(revoked)
+
+    def _require_live_scope(self, provider_id: str, scope_id: str) -> None:
+        provider = dict(self._providers)[provider_id]
+        if provider.is_scope_granted(scope_id=scope_id) is not True:
+            self._revoke_scope_handles(provider_id, scope_id)
+            raise PermissionError("OS/provider scope permission is no longer granted")
+
     def list_files(self, *, provider_id: str, scope_id: str,
                    user_authorized: bool = False) -> dict:
         self._require_authorization(user_authorized)
@@ -67,7 +89,9 @@ class MintraDeviceFileAccessCircuit:
         providers = dict(self._providers)
         if provider_id not in providers:
             raise LookupError("unknown or unconfigured file provider")
-        rows = providers[provider_id].list_files(scope_id=scope_id.strip())
+        normalized_scope = scope_id.strip()
+        self._require_live_scope(provider_id, normalized_scope)
+        rows = providers[provider_id].list_files(scope_id=normalized_scope)
         if not isinstance(rows, list):
             raise TypeError("provider list_files must return a list")
         output = []
@@ -99,7 +123,8 @@ class MintraDeviceFileAccessCircuit:
         self._require_authorization(user_authorized)
         if not isinstance(access_token, str) or access_token not in self._file_handles:
             raise LookupError("unknown file handle; list files in a granted scope first")
-        provider_id, _scope_id, file_id = self._file_handles[access_token]
+        provider_id, scope_id, file_id = self._file_handles[access_token]
+        self._require_live_scope(provider_id, scope_id)
         data = dict(self._providers)[provider_id].read_file(file_id=file_id)
         if not isinstance(data, bytes):
             raise TypeError("provider read_file must return bytes")
@@ -121,17 +146,11 @@ class MintraDeviceFileAccessCircuit:
         if provider_id not in dict(self._providers):
             raise LookupError("unknown or unconfigured file provider")
         target_scope = scope_id.strip()
-        revoked = [
-            token for token, (known_provider, known_scope, _file_id)
-            in self._file_handles.items()
-            if known_provider == provider_id and known_scope == target_scope
-        ]
-        for token in revoked:
-            del self._file_handles[token]
+        revoked_count = self._revoke_scope_handles(provider_id, target_scope)
         return {
             "schema": SCHEMA, "status": "SCOPE_HANDLES_REVOKED",
             "provider_id": provider_id, "scope_id": target_scope,
-            "revoked_handle_count": len(revoked),
+            "revoked_handle_count": revoked_count,
         }
 
     def background_scan_handler(self):
@@ -176,6 +195,7 @@ class MintraDeviceFileAccessCircuit:
             }),
             "opaque_file_handles": True,
             "scope_revocation_supported": True,
+            "permission_revalidated_before_list_and_read": True,
             "read_only": True, "metadata_only_by_default": True,
             "user_authorization_required": True,
             "os_permission_required": True,
