@@ -3,7 +3,10 @@ import unittest
 
 from src.mintra_agent import MINTRAAgent
 from src.mintra_background_work import MintraBackgroundWorkCircuit
-from src.mintra_device_file_access import MintraDeviceFileAccessCircuit
+from src.mintra_device_file_access import (
+    MAX_FILES_PER_LIST,
+    MintraDeviceFileAccessCircuit,
+)
 from src.mintra_circuit_hub import MintraCircuitHub
 
 
@@ -48,6 +51,67 @@ class DeviceFileAccessTests(unittest.TestCase):
         self.assertNotIn("content", result["files"][0])
         self.assertNotIn("bytes", result["files"][0])
         self.assertFalse(result["content_read"])
+
+    def test_listing_exposes_only_allowlisted_metadata(self):
+        class NoisyProvider(FakeFiles):
+            def list_files(self, *, scope_id):
+                return [{
+                    "file_id": "private-provider-id",
+                    "name": "report.pdf",
+                    "size": 12,
+                    "mime_type": "application/pdf",
+                    "modified_at": 123,
+                    "is_directory": False,
+                    "content": b"secret",
+                    "raw_uri": "content://private/provider/document/1",
+                    "account_email": "private@example.invalid",
+                    "absolute_path": "/private/storage/report.pdf",
+                    "arbitrary_extra": "must-not-cross-boundary",
+                }]
+
+        circuit = MintraDeviceFileAccessCircuit([("safe-provider", NoisyProvider())])
+        row = circuit.list_files(
+            provider_id="safe-provider", scope_id="picked-folder",
+            user_authorized=True,
+        )["files"][0]
+        self.assertEqual(row["name"], "report.pdf")
+        self.assertEqual(row["size"], 12)
+        self.assertEqual(row["mime_type"], "application/pdf")
+        self.assertNotIn("raw_uri", row)
+        self.assertNotIn("account_email", row)
+        self.assertNotIn("absolute_path", row)
+        self.assertNotIn("arbitrary_extra", row)
+        self.assertNotIn("file_id", row)
+        self.assertNotIn("content", row)
+
+    def test_listing_limit_is_enforced_before_handles_are_created(self):
+        class OversizedProvider(FakeFiles):
+            def list_files(self, *, scope_id):
+                return [
+                    {"file_id": f"doc-{index}", "name": f"{index}.txt"}
+                    for index in range(MAX_FILES_PER_LIST + 1)
+                ]
+
+        circuit = MintraDeviceFileAccessCircuit([("oversized", OversizedProvider())])
+        with self.assertRaises(ValueError):
+            circuit.list_files(
+                provider_id="oversized", scope_id="picked-folder",
+                user_authorized=True,
+            )
+        self.assertEqual(circuit.inspect()["active_file_handle_count"], 0)
+
+    def test_invalid_metadata_is_rejected_without_creating_handles(self):
+        class InvalidProvider(FakeFiles):
+            def list_files(self, *, scope_id):
+                return [{"file_id": "doc-1", "name": "notes.txt", "size": -1}]
+
+        circuit = MintraDeviceFileAccessCircuit([("invalid", InvalidProvider())])
+        with self.assertRaises(ValueError):
+            circuit.list_files(
+                provider_id="invalid", scope_id="picked-folder",
+                user_authorized=True,
+            )
+        self.assertEqual(circuit.inspect()["active_file_handle_count"], 0)
 
     def test_read_requires_authorization_and_uses_listed_handle(self):
         listing = self.circuit.list_files(
@@ -96,7 +160,6 @@ class DeviceFileAccessTests(unittest.TestCase):
         self.assertTrue(hub.inspect().device_file_access_circuit_connected)
         self.assertEqual(hub.inspect_device_file_access()["provider_count"], 2)
 
-
     def test_file_handles_are_opaque_and_not_provider_file_ids(self):
         result = self.circuit.list_files(
             provider_id="android-saf", scope_id="picked-folder",
@@ -132,7 +195,6 @@ class DeviceFileAccessTests(unittest.TestCase):
             self.circuit.revoke_scope(
                 provider_id="android-saf", scope_id="picked-folder"
             )
-
 
     def test_revoked_os_permission_blocks_read_and_invalidates_handle(self):
         listing = self.circuit.list_files(
@@ -170,6 +232,8 @@ class DeviceFileAccessTests(unittest.TestCase):
         self.assertTrue(report["os_permission_required"])
         self.assertFalse(report["arbitrary_filesystem_scan"])
         self.assertFalse(report["live_device_adapters_connected"])
+        self.assertTrue(report["metadata_allowlist_enforced"])
+        self.assertEqual(report["max_files_per_list"], MAX_FILES_PER_LIST)
 
 
 if __name__ == "__main__":
