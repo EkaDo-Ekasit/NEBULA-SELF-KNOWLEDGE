@@ -1272,3 +1272,24 @@ class MintraAgentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MintraExecutionReconciliationReviewTests(unittest.TestCase):
+    def test_review_reports_pending_without_authorizing_retry(self):
+        class Ledger:
+            def list_pending_reconciliation(self):
+                return [{
+                    "action_id": "action-1", "adapter_id": "github",
+                    "recorded_at": "2026-12-25T04:00:00+00:00",
+                    "latest_disposition": "UNRESOLVED",
+                    "latest_reconciliation_event_id": "event-1",
+                }]
+        report = MINTRAAgent.review_pending_execution_reconciliation(Ledger())
+        self.assertEqual(report["status"], "RECONCILIATION_REVIEW_REQUIRED")
+        self.assertTrue(report["read_only"])
+        self.assertFalse(report["items"][0]["retry_authorized"])
+        self.assertFalse(report["external_actions_executed"])
+
+    def test_review_rejects_invalid_ledger_contract(self):
+        with self.assertRaises(ValueError):
+            MINTRAAgent.review_pending_execution_reconciliation(object())
