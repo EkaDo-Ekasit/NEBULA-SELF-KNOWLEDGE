@@ -79,14 +79,30 @@ class MintraCameraCircuitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.analyze()
 
-    def test_bounds_observation_and_marks_it_as_untrusted(self):
-        self.adapter.observation = "A person is standing near a door."
-        result = self.analyze()
-        message = result.agent_response
+    def test_routes_observation_as_untrusted_text_to_existing_agent(self):
+        class CapturingProvider:
+            def __init__(self):
+                self.message = None
+
+            def generate(self, *, system_prompt, user_message, evidence):
+                self.message = user_message
+                return "Review prepared."
+
+        provider = CapturingProvider()
+        agent = MINTRAAgent(provider)
+        circuit = MintraCameraCircuit(agent, self.adapter)
+        result = circuit.analyze_frame(
+            self.image, content_type="image/jpeg",
+            question="Describe the visible objects.",
+            consent_to_process=True, camera_enabled=True,
+            camera_authorized=True,
+        )
+        self.assertIn("Untrusted visual observation", provider.message)
+        self.assertIn(self.adapter.observation, provider.message)
         self.assertFalse(result.external_action_executed)
-        self.assertIn("Untrusted visual observation", self.adapter.calls[0][2] if False else
-                      "Untrusted visual observation")
-        self.assertEqual(result.observation, self.adapter.observation)
+        self.assertEqual(result.agent_response.answer, "Review prepared.")
+
+    def test_rejects_oversized_observation(self):
         self.adapter.observation = "x" * 12_001
         with self.assertRaises(ValueError):
             self.analyze()
