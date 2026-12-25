@@ -270,3 +270,15 @@ The existing durable execution ledger now exposes reservations that have no exec
 ### MINTRA evidence-bound recovery proposal
 
 The durable execution ledger now stores non-executable recovery proposals in a separate append-only table. `MINTRAAgent.build_recovery_proposal()` hashes operator-supplied evidence bytes, requires an exact matching action/request reservation and a latest `NO_REMOTE_EFFECT_CONFIRMED` reconciliation declaration, and records a proposal only when the supplied target-state assessment is `NO_REMOTE_EFFECT_OBSERVED`. The evidence bytes are not retained. The source URI is not fetched or authenticated; the digest identifies the supplied bytes only. Each proposal remains `PROPOSED`, requires separate owner approval bound to the exact request SHA-256, and has `retry_authorized=false` and `execution_enabled=false`. No retry, adapter dispatch, source retrieval, or external action is implemented.
+
+
+## MINTRA append-only recovery owner-decision ledger
+
+- The existing SQLite execution ledger now appends owner decision events against one exact recovery proposal, action ID, and request SHA-256.
+- Decisions are categorical: `APPROVE`, `REJECT`, or `REVOKE`; approvals require an explicit expiry timestamp and revocation requires a latest approval event.
+- Decision records include an asserted owner ID, a SHA-256 digest for the authorization reference, decision time, expiry, and ledger-recorded time.
+- The latest decision can be reviewed as `NOT_REVIEWED`, `APPROVE`, `REJECT`, `REVOKE`, or `EXPIRED`; review is read-only.
+- UPDATE/DELETE triggers preserve append-only history. The approval is bound to `RECOVERY_OF_ORIGINAL_ACTION` and cannot be reused for a different proposal or request digest.
+- Owner identity and authorization-reference authenticity are not verified by this module; supplied IDs and digests are declarations/references only.
+- Even a current `APPROVE` event always reports `retry_authorized=false` and `execution_enabled=false`. No adapter dispatch, retry, external action, merge, or deployment is implemented.
+- SQLite remains a single-host durable ledger, not a distributed multi-host approval service.
