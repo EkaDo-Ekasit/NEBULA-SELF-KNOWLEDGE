@@ -151,6 +151,8 @@ class MintraTimeCircuit:
         now = current.to_dict() if isinstance(current, MintraTimeSnapshot) else current
         if not isinstance(now, dict) or now.get("schema") != TIME_SCHEMA:
             raise ValueError("snapshot must be a MINTRA time snapshot")
+        if now.get("clock_domain_id") != self.clock_domain_id:
+            raise ValueError("snapshot belongs to a different clock domain")
         try:
             observed = datetime.fromisoformat(now["utc_time"])
         except (KeyError, TypeError, ValueError) as exc:
