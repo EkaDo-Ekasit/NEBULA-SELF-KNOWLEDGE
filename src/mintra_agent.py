@@ -74,6 +74,19 @@ class MintraRequest:
             raise ValueError("message must not be empty")
 
 
+
+class MintraActionAdapter(Protocol):
+    """Injected runtime adapter contract; inspect must be read-only and side-effect free."""
+
+    def inspect(self) -> dict:
+        """Return live adapter identity, connection, permission, and supported action declarations."""
+        ...
+
+    def execute(self, *, action_request: dict) -> dict:
+        """Execute one authorized request exactly once; never retry implicitly."""
+        ...
+
+
 class MintraModelProvider(Protocol):
     """Explicit adapter contract; implementations are supplied by the operator."""
 
@@ -1494,6 +1507,19 @@ class MINTRAAgent:
                 raise ValueError("recorded_at must be ISO-8601") from exc
             if parsed_time.tzinfo is None or parsed_time.utcoffset() is None:
                 raise ValueError("recorded_at must include a timezone offset")
+            execution_attempted = record.get("execution_attempted", False)
+            external_action_executed = record.get("external_action_executed", False)
+            if not isinstance(execution_attempted, bool) or not isinstance(external_action_executed, bool):
+                raise ValueError("execution audit flags must be booleans")
+            execution_status = record.get("execution_status", "NOT_ATTEMPTED")
+            if not isinstance(execution_status, str) or not execution_status.strip():
+                raise ValueError("execution_status must be a non-empty string")
+            result_digest = record.get("execution_result_sha256")
+            if result_digest is not None and (
+                not isinstance(result_digest, str) or len(result_digest) != 64
+                or any(char not in "0123456789abcdef" for char in result_digest)
+            ):
+                raise ValueError("execution_result_sha256 must be a lowercase SHA-256 digest")
             entry = {
                 "schema": "nebula.mintra_action_audit_entry/1",
                 "sequence": len(trail) + 1,
@@ -1504,8 +1530,12 @@ class MINTRAAgent:
                 "adapter_id": record["adapter_id"],
                 "authority_decision": record["authority_decision"],
                 "previous_entry_hash": previous_hash,
-                "execution_performed": False,
-                "external_action_executed": False,
+                "event_type": record.get("event_type", "AUTHORITY_DECISION"),
+                "execution_attempted": execution_attempted,
+                "execution_status": execution_status,
+                "execution_result_sha256": result_digest,
+                "execution_performed": execution_attempted,
+                "external_action_executed": external_action_executed,
             }
             entry["entry_hash"] = cls._action_audit_entry_hash(entry)
             trail.append(entry)
@@ -1520,7 +1550,12 @@ class MINTRAAgent:
             "verification": cls.verify_action_audit_trail(trail),
             "persistence": "NOT_PERFORMED_IN_MEMORY_RESULT_ONLY",
             "external_anchor_verification": "NOT_PERFORMED",
-            "external_actions_executed": False,
+            "external_actions_executed": any(
+                entry.get("external_action_executed") is True for entry in trail
+            ),
+            "execution_attempted": any(
+                entry.get("execution_attempted") is True for entry in trail
+            ),
         }
 
     @classmethod
@@ -1627,6 +1662,224 @@ class MINTRAAgent:
                 "A separately implemented executor and durable append-only audit store are not included.",
             ],
         }
+
+
+    @classmethod
+    def execute_registered_action(
+        cls,
+        action_request: dict,
+        authority_policy: dict,
+        adapter_registry_records: list[dict],
+        adapters: dict[str, MintraActionAdapter],
+        existing_audit_entries: list[dict] | None = None,
+        action_approval: dict | None = None,
+        recorded_at: str | None = None,
+    ) -> dict:
+        """Authorize, dispatch once through an injected adapter, and audit the outcome.
+
+        No connector implementation or credentials are bundled. Runtime adapters
+        are injected by the host. Their inspect() method must be read-only.
+        Protected actions still require exact-request owner approval.
+        """
+        if not isinstance(adapters, dict):
+            raise ValueError("adapters must be a mapping of adapter_id to adapter instance")
+        if not isinstance(action_request, dict):
+            raise ValueError("action_request must be an object")
+        adapter_id = action_request.get("adapter_id")
+        if not isinstance(adapter_id, str) or not adapter_id.strip():
+            raise ValueError("action_request requires a non-empty adapter_id")
+
+        # Validate the caller-supplied registry before consulting a runtime adapter.
+        if not isinstance(adapter_registry_records, list) or any(
+            not isinstance(item, dict) for item in adapter_registry_records
+        ):
+            raise ValueError("adapter_registry_records must be a list of objects")
+        registry_ids = [item.get("adapter_id") for item in adapter_registry_records]
+        if any(not isinstance(item, str) or not item.strip() for item in registry_ids):
+            raise ValueError("each adapter registry entry requires adapter_id")
+        if len(set(registry_ids)) != len(registry_ids):
+            raise ValueError("duplicate adapter_id in registry")
+        registry_entry = next(
+            (item for item in adapter_registry_records if item["adapter_id"] == adapter_id),
+            None,
+        )
+        adapter = adapters.get(adapter_id)
+        effective_registry = [dict(item) for item in adapter_registry_records]
+
+        inspection_error = None
+        live_capability = None
+        if adapter is not None:
+            inspect_method = getattr(adapter, "inspect", None)
+            execute_method = getattr(adapter, "execute", None)
+            if not callable(inspect_method) or not callable(execute_method):
+                inspection_error = "ADAPTER_CONTRACT_INCOMPLETE"
+            else:
+                try:
+                    live_capability = inspect_method()
+                except Exception as exc:
+                    inspection_error = "ADAPTER_INSPECTION_FAILED:" + type(exc).__name__
+                if live_capability is not None and not isinstance(live_capability, dict):
+                    inspection_error = "ADAPTER_INSPECTION_RETURNED_INVALID_TYPE"
+        else:
+            inspection_error = "ADAPTER_INSTANCE_NOT_INJECTED"
+
+        if registry_entry is None:
+            effective_registry = []
+        elif inspection_error is not None:
+            effective_registry = [dict(registry_entry, status="DISCONNECTED", enabled=False)]
+        else:
+            if live_capability.get("adapter_id") != adapter_id:
+                inspection_error = "ADAPTER_IDENTITY_MISMATCH"
+            live_supported = live_capability.get("supported_action_types", [])
+            if not isinstance(live_supported, list) or any(
+                not isinstance(item, str) for item in live_supported
+            ):
+                inspection_error = "ADAPTER_CAPABILITY_SCHEMA_INVALID"
+                live_supported = []
+            configured_supported = registry_entry.get("supported_action_types", [])
+            if not isinstance(configured_supported, list) or any(
+                not isinstance(item, str) for item in configured_supported
+            ):
+                raise ValueError("registry supported_action_types must be a list of strings")
+            effective_registry = [dict(
+                registry_entry,
+                status=(
+                    "CONNECTED"
+                    if registry_entry.get("status") == "CONNECTED"
+                    and live_capability.get("connected") is True
+                    and inspection_error is None
+                    else "DISCONNECTED"
+                ),
+                enabled=(
+                    registry_entry.get("enabled") is True
+                    and live_capability.get("connected") is True
+                    and inspection_error is None
+                ),
+                permission_verified=(
+                    registry_entry.get("permission_verified") is True
+                    and live_capability.get("permission_verified") is True
+                    and inspection_error is None
+                ),
+                supported_action_types=sorted(
+                    set(configured_supported) & set(live_supported)
+                ),
+            )]
+
+        review = cls.evaluate_registered_action(
+            action_request=action_request,
+            authority_policy=authority_policy,
+            adapter_registry_records=effective_registry,
+            existing_audit_entries=existing_audit_entries,
+            action_approval=action_approval,
+            recorded_at=recorded_at,
+        )
+        decision = review["authority_decision"]
+        if decision["decision"] not in {
+            "ALLOW_AUTONOMOUS_EXECUTION",
+            "ALLOW_AFTER_ACTION_SPECIFIC_APPROVAL",
+        }:
+            review["execution_status"] = (
+                "BLOCKED_ADAPTER_INSPECTION" if inspection_error
+                else "BLOCKED_BY_AUTHORITY"
+            )
+            review["adapter_inspection_error"] = inspection_error
+            review["external_action_executed"] = False
+            return review
+
+        # The action request is copied through canonical JSON to prevent adapters
+        # from mutating the caller's object or receiving non-JSON values.
+        try:
+            safe_request = json.loads(json.dumps(
+                action_request, ensure_ascii=False, allow_nan=False
+            ))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("action_request must contain JSON-compatible values") from exc
+
+        attempted_at = datetime.now(timezone.utc).isoformat()
+        outcome_status = "OUTCOME_UNKNOWN_ADAPTER_EXCEPTION"
+        external_action_executed = False
+        result_digest = None
+        adapter_result = None
+        adapter_error = None
+        try:
+            adapter_result = adapter.execute(action_request=safe_request)
+            if not isinstance(adapter_result, dict):
+                outcome_status = "INVALID_ADAPTER_RESULT_POSSIBLE_PARTIAL_EFFECT"
+                adapter_error = "ADAPTER_RESULT_NOT_OBJECT"
+            else:
+                try:
+                    canonical_result = json.dumps(
+                        adapter_result, ensure_ascii=False, sort_keys=True,
+                        separators=(",", ":"), allow_nan=False
+                    )
+                except (TypeError, ValueError):
+                    outcome_status = "INVALID_ADAPTER_RESULT_POSSIBLE_PARTIAL_EFFECT"
+                    adapter_error = "ADAPTER_RESULT_NOT_JSON_COMPATIBLE"
+                else:
+                    result_digest = hashlib.sha256(canonical_result.encode("utf-8")).hexdigest()
+                    if adapter_result.get("status") == "success":
+                        outcome_status = "SUCCEEDED"
+                        external_action_executed = True
+                    elif adapter_result.get("status") == "error":
+                        outcome_status = "ADAPTER_REPORTED_FAILURE_POSSIBLE_PARTIAL_EFFECT"
+                        adapter_error = str(adapter_result.get("error_code", "ADAPTER_REPORTED_ERROR"))
+                    else:
+                        outcome_status = "UNRECOGNIZED_ADAPTER_STATUS_POSSIBLE_PARTIAL_EFFECT"
+                        adapter_error = "ADAPTER_STATUS_MUST_BE_SUCCESS_OR_ERROR"
+        except Exception as exc:
+            adapter_error = type(exc).__name__
+
+        # Record only a digest and bounded status metadata; never persist raw
+        # adapter output, which may contain private data or credentials.
+        result_record = {
+            "execution_status": outcome_status,
+            "execution_result_sha256": result_digest,
+            "adapter_error_type": adapter_error,
+        }
+        event_identity = {
+            "decision_id": decision["decision_id"],
+            "recorded_at": attempted_at,
+            "action_id": decision["action_id"],
+            "adapter_id": adapter_id,
+            "execution_status": outcome_status,
+            "execution_result_sha256": result_digest,
+        }
+        outcome_audit_id = hashlib.sha256(json.dumps(
+            event_identity, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")).hexdigest()
+        prior_entries = review["action_audit_trail"]["entries"]
+        outcome_trail = cls.append_action_audit_trail(
+            existing_entries=prior_entries,
+            audit_records=[{
+                "audit_id": outcome_audit_id,
+                "recorded_at": attempted_at,
+                "action_id": decision["action_id"],
+                "request_sha256": decision["request_sha256"],
+                "adapter_id": adapter_id,
+                "authority_decision": dict(decision, execution_outcome=result_record),
+                "event_type": "EXECUTION_OUTCOME",
+                "execution_attempted": True,
+                "execution_status": outcome_status,
+                "execution_result_sha256": result_digest,
+                "external_action_executed": external_action_executed,
+            }],
+        )
+        review.update({
+            "action_audit_trail": outcome_trail,
+            "execution_status": outcome_status,
+            "execution_attempted": True,
+            "external_action_executed": external_action_executed,
+            "adapter_result": adapter_result if outcome_status == "SUCCEEDED" else None,
+            "adapter_error": adapter_error,
+            "adapter_inspection_error": inspection_error,
+            "execution_result_sha256": result_digest,
+            "limitations": review["limitations"] + [
+                "An adapter exception or reported failure may occur after a partial remote side effect; reconcile the target service before retrying.",
+                "The action audit trail is still in-memory and must be persisted by a separately authorized durable store.",
+            ],
+        })
+        return review
 
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
