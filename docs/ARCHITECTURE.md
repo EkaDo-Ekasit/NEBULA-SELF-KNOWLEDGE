@@ -189,3 +189,16 @@ python -m src.repository_intelligence /absolute/path/to/repository_allowlist.jso
 - The output is a policy decision record only. ALLOW_AUTONOMOUS_EXECUTION means eligible for a separately implemented executor; no action is executed here.
 - Adapter permission declarations are not independently audited by this module. Decision hashes are deterministic identifiers, not authenticity proofs or durable audit anchors.
 - No credentials, service tokens, network clients, persistent audit storage, merge, or deployment are added.
+
+
+## MINTRA adapter-authority-audit circuit
+
+- `MINTRAAgent.evaluate_registered_action()` joins the explicit adapter registry input, existing `evaluate_external_action_authority()`, and a dedicated action audit chain.
+- An adapter must be uniquely registered, enabled, declared `CONNECTED`, permission-verified, and list the requested action type as supported.
+- Missing, disabled, unsupported, or unverified adapters are blocked by the existing authority evaluator.
+- Every evaluated decision, including blocked and approval-required decisions, is recorded in the separate `nebula.mintra_action_audit_trail/1` chain.
+- `verify_action_audit_trail()` checks sequence, unique audit IDs, canonical entry hashes, and previous-entry links.
+- The action audit trail remains separate from the Evidence Review Trail; action authorization is not an evidence review.
+- The registry is supplied by the caller and is not a live service inventory or independent permission audit.
+- Results remain in memory. No adapter invocation, network request, remote write, message send, financial transaction, deployment, or durable audit persistence occurs.
+- Hash chaining is not reviewer authentication or external anchoring; a trusted external anchor and durable append-only store remain future integrations.
