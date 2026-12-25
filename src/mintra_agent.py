@@ -1721,11 +1721,14 @@ class MINTRAAgent:
         )
         replay_match = next((
             entry for entry in prior_entries
-            if entry.get("action_id") == action_request.get("action_id")
-            or (
-                idempotency_digest is not None
-                and entry.get("adapter_id") == adapter_id
-                and entry.get("idempotency_key_sha256") == idempotency_digest
+            if entry.get("execution_attempted") is True
+            and (
+                entry.get("action_id") == action_request.get("action_id")
+                or (
+                    idempotency_digest is not None
+                    and entry.get("adapter_id") == adapter_id
+                    and entry.get("idempotency_key_sha256") == idempotency_digest
+                )
             )
         ), None)
         if replay_match is not None:
