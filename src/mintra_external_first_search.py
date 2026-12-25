@@ -23,6 +23,11 @@ MAX_SNIPPET_CHARS = 8_000
 MAX_SOURCE_ID_CHARS = 256
 
 
+class DuplicateSearchReferenceError(ValueError):
+    """Raised when one adapter returns the same source reference more than once."""
+
+
+
 class ExternalSearchAdapter(Protocol):
     """Host-injected external search provider; may access public web sources."""
 
@@ -108,7 +113,7 @@ def _normalize_hits(raw_hits: Sequence[dict], *, source_kind: str,
             published_at = _aware_datetime(published_at, "published_at")
         identity = (source_id, uri)
         if identity in seen:
-            raise ValueError(f"duplicate {source_kind} source reference")
+            raise DuplicateSearchReferenceError(f"duplicate {source_kind} source reference")
         seen.add(identity)
         item = {
             "source_kind": source_kind,
@@ -176,6 +181,10 @@ class MintraExternalFirstSearchCircuit:
                 raw_external, source_kind="EXTERNAL", searched_at=searched_at
             )
             external_status = "COMPLETED"
+        except DuplicateSearchReferenceError:
+            # Duplicate references invalidate the response as a whole; never
+            # silently downgrade them to an ordinary provider outage.
+            raise
         except Exception as exc:
             # Preserve failure state without copying exception text or secrets.
             external_error_type = type(exc).__name__
