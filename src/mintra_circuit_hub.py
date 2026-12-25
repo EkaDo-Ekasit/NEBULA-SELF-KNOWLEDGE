@@ -1,0 +1,121 @@
+"""Shared routing hub for MINTRA's existing perception and search circuits.
+
+The hub does not replace MINTRAAgent or any circuit. It verifies that supplied
+circuits share the exact same agent instance and exposes explicit pass-through
+entry points. Each underlying circuit retains its own consent and authorization
+checks. No adapter is created, no media is captured, and no action is executed.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from src.mintra_agent import MINTRAAgent
+from src.mintra_camera_circuit import MintraCameraCircuit
+from src.mintra_external_first_search import MintraExternalFirstSearchCircuit
+from src.mintra_perception_circuit import MintraPerceptionCircuit
+from src.mintra_voice_circuit import MintraVoiceCircuit
+
+
+@dataclass(frozen=True)
+class MintraCircuitHubResult:
+    schema: str
+    agent_identity: str
+    connected_circuits: tuple[str, ...]
+    unavailable_circuits: tuple[str, ...]
+    shared_agent_instance_verified: bool
+    external_actions_executed: bool
+    media_captured: bool
+    persisted_by_hub: bool
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class MintraCircuitHub:
+    """Coordinate already-configured circuits around one existing MINTRAAgent.
+
+    Optional circuits remain unavailable until explicitly injected by the host.
+    The hub never constructs providers/adapters or relaxes per-call permissions.
+    """
+
+    def __init__(
+        self,
+        agent: MINTRAAgent,
+        *,
+        search: MintraExternalFirstSearchCircuit | None = None,
+        voice: MintraVoiceCircuit | None = None,
+        camera: MintraCameraCircuit | None = None,
+        perception: MintraPerceptionCircuit | None = None,
+    ) -> None:
+        if not isinstance(agent, MINTRAAgent):
+            raise TypeError("agent must be an existing MINTRAAgent instance")
+
+        supplied = {
+            "SEARCH": (search, MintraExternalFirstSearchCircuit),
+            "VOICE": (voice, MintraVoiceCircuit),
+            "CAMERA": (camera, MintraCameraCircuit),
+            "CROSS_MODAL": (perception, MintraPerceptionCircuit),
+        }
+        for name, (circuit, expected_type) in supplied.items():
+            if circuit is not None:
+                if not isinstance(circuit, expected_type):
+                    raise TypeError(f"{name.lower()} circuit has an unsupported type")
+                if circuit.agent is not agent:
+                    raise ValueError(
+                        f"{name.lower()} circuit must use the exact shared MINTRAAgent instance"
+                    )
+
+        self.agent = agent
+        self.search_circuit = search
+        self.voice_circuit = voice
+        self.camera_circuit = camera
+        self.perception_circuit = perception
+
+    def inspect(self) -> MintraCircuitHubResult:
+        """Return an in-memory wiring report; does not probe providers or hardware."""
+        connected = []
+        unavailable = []
+        for name, circuit in (
+            ("SEARCH", self.search_circuit),
+            ("VOICE", self.voice_circuit),
+            ("CAMERA", self.camera_circuit),
+            ("CROSS_MODAL", self.perception_circuit),
+        ):
+            (connected if circuit is not None else unavailable).append(name)
+        return MintraCircuitHubResult(
+            schema="nebula.mintra_circuit_hub/1",
+            agent_identity="MINTRA",
+            connected_circuits=tuple(connected),
+            unavailable_circuits=tuple(unavailable),
+            shared_agent_instance_verified=True,
+            external_actions_executed=False,
+            media_captured=False,
+            persisted_by_hub=False,
+        )
+
+    def search(self, query: str, **authorization_and_query_options: Any):
+        """Pass a search request to the external-first circuit without weakening its gates."""
+        if self.search_circuit is None:
+            raise RuntimeError("MINTRA external-first search circuit is not configured")
+        return self.search_circuit.search(query, **authorization_and_query_options)
+
+    def process_audio(self, audio_bytes: bytes, **consent_and_voice_options: Any):
+        """Pass supplied audio to the existing consent-gated voice circuit."""
+        if self.voice_circuit is None:
+            raise RuntimeError("MINTRA voice circuit is not configured")
+        return self.voice_circuit.process_audio(audio_bytes, **consent_and_voice_options)
+
+    def analyze_frame(self, image_bytes: bytes, **consent_and_camera_options: Any):
+        """Pass one supplied still image to the existing consent-gated camera circuit."""
+        if self.camera_circuit is None:
+            raise RuntimeError("MINTRA camera circuit is not configured")
+        return self.camera_circuit.analyze_frame(
+            image_bytes, **consent_and_camera_options
+        )
+
+    def review_session(self, **consent_and_review_options: Any):
+        """Pass modality results to the existing explicitly authorized fusion circuit."""
+        if self.perception_circuit is None:
+            raise RuntimeError("MINTRA cross-modal perception circuit is not configured")
+        return self.perception_circuit.review_session(**consent_and_review_options)
