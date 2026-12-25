@@ -249,3 +249,14 @@ No concrete provider adapter, credential, token, or service connection is bundle
 - A blocked replay is recorded as `IDEMPOTENCY_REPLAY_BLOCKED` and never reaches the adapter.
 - This is an in-memory sequential replay guard only. It does not prevent concurrent races, survive process restarts, or establish exactly-once execution.
 - Production enforcement requires a durable, atomic idempotency reservation (for example, a database unique constraint) and, where supported, reuse of the same key at the provider boundary. An unknown outcome remains subject to reconciliation, not blind retry.
+
+
+## MINTRA durable execution ledger
+
+- `src/mintra_execution_ledger.py` provides an explicitly injected standard-library SQLite ledger. The host initializes it with `SqliteExecutionLedger(database_path)`; MINTRA does not open a database unless the host passes this object to `execute_registered_action(..., execution_ledger=ledger)`.
+- The gateway atomically reserves an action ID and adapter-scoped idempotency-key digest before dispatch, then appends an execution outcome after the adapter returns.
+- SQLite `BEGIN IMMEDIATE` and unique partial indexes enforce reservations across processes sharing the same local database file. Database triggers reject UPDATE and DELETE of ledger events.
+- Only identifiers, SHA-256 digests, timestamps, bounded statuses and error types are stored. Raw idempotency keys and adapter result payloads are not stored.
+- A reservation without an outcome after a crash remains unresolved and blocks replay. Reconcile the target service before any separately authorized recovery.
+- SQLite is a single-host/local-file option, not a distributed multi-host ledger. Multi-host production requires a shared transactional database implementing equivalent atomic reservation semantics.
+- Reservation failure blocks dispatch. Outcome-write failure after dispatch returns `OUTCOME_PERSISTENCE_FAILED_RECONCILIATION_REQUIRED`; never blindly retry.
