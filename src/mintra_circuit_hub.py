@@ -29,6 +29,7 @@ from src.mintra_microphone_circuit import MintraMicrophoneCircuit
 from src.mintra_image_editing_circuit import MintraImageEditingCircuit
 from src.mintra_file_data_management import MintraFileDataManagementCircuit
 from src.mintra_video_editing_circuit import MintraVideoEditingCircuit
+from src.mintra_bluetooth_auto_connect import MintraBluetoothAutoConnectCircuit
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class MintraCircuitHubResult:
     image_editing_circuit_connected: bool
     file_data_management_circuit_connected: bool
     video_editing_circuit_connected: bool
+    bluetooth_auto_connect_circuit_connected: bool
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -88,6 +90,7 @@ class MintraCircuitHub:
         image_editing: MintraImageEditingCircuit | None = None,
         file_data_management: MintraFileDataManagementCircuit | None = None,
         video_editing: MintraVideoEditingCircuit | None = None,
+        bluetooth_auto_connect: MintraBluetoothAutoConnectCircuit | None = None,
     ) -> None:
         if not isinstance(agent, MINTRAAgent):
             raise TypeError("agent must be an existing MINTRAAgent instance")
@@ -111,6 +114,7 @@ class MintraCircuitHub:
             "IMAGE_EDITING": (image_editing, MintraImageEditingCircuit),
             "FILE_DATA_MANAGEMENT": (file_data_management, MintraFileDataManagementCircuit),
             "VIDEO_EDITING": (video_editing, MintraVideoEditingCircuit),
+            "BLUETOOTH_AUTO_CONNECT": (bluetooth_auto_connect, MintraBluetoothAutoConnectCircuit),
         }
         for name, (circuit, expected_type) in supplied.items():
             if circuit is not None:
@@ -144,6 +148,7 @@ class MintraCircuitHub:
                 raise ValueError("file data management must wrap the exact shared device-file access circuit")
         self.file_data_management_circuit = file_data_management
         self.video_editing_circuit = video_editing
+        self.bluetooth_auto_connect_circuit = bluetooth_auto_connect
 
     def inspect(self) -> MintraCircuitHubResult:
         """Return an in-memory wiring report; does not probe providers or hardware."""
@@ -168,6 +173,7 @@ class MintraCircuitHub:
             ("IMAGE_EDITING", self.image_editing_circuit),
             ("FILE_DATA_MANAGEMENT", self.file_data_management_circuit),
             ("VIDEO_EDITING", self.video_editing_circuit),
+            ("BLUETOOTH_AUTO_CONNECT", self.bluetooth_auto_connect_circuit),
         ):
             (connected if circuit is not None else unavailable).append(name)
         return MintraCircuitHubResult(
@@ -192,6 +198,7 @@ class MintraCircuitHub:
             image_editing_circuit_connected=self.image_editing_circuit is not None,
             file_data_management_circuit_connected=self.file_data_management_circuit is not None,
             video_editing_circuit_connected=self.video_editing_circuit is not None,
+            bluetooth_auto_connect_circuit_connected=self.bluetooth_auto_connect_circuit is not None,
         )
 
     def start_call(self, **authorization_and_call_options: Any):
@@ -297,6 +304,28 @@ class MintraCircuitHub:
         if self.video_editing_circuit is None:
             raise RuntimeError("MINTRA video-editing circuit is not configured")
         return self.video_editing_circuit.inspect()
+
+    def discover_and_connect_bluetooth(self, **authorization_and_scan_options: Any):
+        """Discover devices and auto-connect only owner-approved OS-bonded devices."""
+        if self.bluetooth_auto_connect_circuit is None:
+            raise RuntimeError("MINTRA Bluetooth auto-connect circuit is not configured")
+        return self.bluetooth_auto_connect_circuit.discover_and_connect(**authorization_and_scan_options)
+
+    def approve_bluetooth_device(self, device_id: str, **authorization_options: Any):
+        """Approve one already bonded Bluetooth device after explicit owner action."""
+        if self.bluetooth_auto_connect_circuit is None:
+            raise RuntimeError("MINTRA Bluetooth auto-connect circuit is not configured")
+        return self.bluetooth_auto_connect_circuit.approve_device(device_id, **authorization_options)
+
+    def disconnect_bluetooth_device(self, device_id: str, **authorization_options: Any):
+        if self.bluetooth_auto_connect_circuit is None:
+            raise RuntimeError("MINTRA Bluetooth auto-connect circuit is not configured")
+        return self.bluetooth_auto_connect_circuit.disconnect(device_id, **authorization_options)
+
+    def inspect_bluetooth_auto_connect(self):
+        if self.bluetooth_auto_connect_circuit is None:
+            raise RuntimeError("MINTRA Bluetooth auto-connect circuit is not configured")
+        return self.bluetooth_auto_connect_circuit.inspect()
 
     def analyze_frame(self, image_bytes: bytes, **consent_and_camera_options: Any):
         """Pass one supplied still image to the existing consent-gated camera circuit."""
