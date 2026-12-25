@@ -108,6 +108,10 @@ class MintraVoiceCircuit:
             raise PermissionError("voice input is disabled")
         if recognizer_authorized is not True:
             raise PermissionError("host authorization for speech recognition is required")
+        if user_requested_audio is True and voice_output_enabled is not True:
+            raise PermissionError("voice output is disabled")
+        if user_requested_audio is True and self.synthesizer is None:
+            raise RuntimeError("no speech synthesis adapter is configured")
         if not isinstance(audio_bytes, bytes) or not audio_bytes:
             raise ValueError("audio_bytes must be non-empty bytes")
         if len(audio_bytes) > self.max_audio_bytes:
