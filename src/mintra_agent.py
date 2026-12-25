@@ -12,6 +12,7 @@ import json
 from datetime import datetime, timezone
 from typing import Protocol, Sequence
 from src.mintra_genome_scale import human_genome_scale_manifest
+from src.mintra_fasta import parse_fasta_chunks
 
 
 MINTRA_IDENTITY = {
@@ -2309,6 +2310,16 @@ class MINTRAAgent:
     def human_genome_scale_manifest() -> dict:
         """Return evidence-labelled human genome scale metadata and chunking guidance."""
         return human_genome_scale_manifest()
+
+    @staticmethod
+    def parse_fasta_chunks(lines, *, chunk_size: int = 1_000_000,
+                           source_uri: str | None = None):
+        """Stream FASTA records into bounded chunks with sequence SHA-256 digests.
+
+        Source URIs remain unverified references; chunk digests do not attest
+        source authenticity or biological correctness.
+        """
+        return parse_fasta_chunks(lines, chunk_size=chunk_size, source_uri=source_uri)
 
     def process(self, request: MintraRequest) -> MintraResponse:
         evidence = self._evidence_payload(request.evidence)
